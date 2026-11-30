@@ -462,10 +462,13 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.refreshPiTasks()
 				m.refreshSubagents(true)
 			}
-			if !msg.state.IsStreaming && m.thinking {
+			if !msg.state.IsStreaming && m.thinking && !m.taskActive() && !m.hasInProgressTask() && !m.hasRunningTool() {
 				// A settle swallowed behind an open dialog: the turn really
 				// ended. (A just-sent prompt self-heals: agent_start
-				// re-anchors the pet and flips the status back.)
+				// re-anchors the pet and flips the status back.) Only reset
+				// when no tool/task is still running: pi can report not
+				// streaming between tool rounds, and resetting then would
+				// make a live turn look idle (and Esc stop working).
 				m.thinking = false
 				m.Status = "ready"
 				m.Refresh()
@@ -546,6 +549,11 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil {
 			m.AddBlock(Block{Kind: "notice", Text: msg.err.Error(), Err: true})
 			m.thinking = false
+			m.Status = "ready"
+		} else if !m.thinking {
+			// An abort that did not correspond to a live streaming turn
+			// (e.g. a stale running tool/task) has nothing left to settle,
+			// so drop the "cancelling…" label instead of leaving it stuck.
 			m.Status = "ready"
 		}
 		m.Refresh()
@@ -633,7 +641,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case escDisarmMsg:
 		if msg.gen == m.escGen {
 			m.escArm = time.Time{}
-			if m.thinking {
+			if m.turnBusy() {
 				m.Status = "pi is running…"
 				m.Refresh()
 			}
@@ -1864,10 +1872,15 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.retrying {
 				return m, m.abortRetryCmd()
 			}
-			if m.thinking {
+			if m.turnBusy() {
 				// Double-press within 3s to cancel (Ctrl+C parity):
-				// a stray Esc only arms + auto-disarms.
-				if m.escArmed() {
+				// a stray Esc only arms + auto-disarms. turnBusy also covers
+				// a running tool/task whose m.thinking drifted out of sync, so
+				// Esc reaches it instead of being treated as an idle keypress.
+				// A turn already cancelling is cancelled again on the next
+				// press instead of re-arming, so repeated Esc keeps pushing
+				// the abort through instead of starting a new 3s window.
+				if m.escArmed() || m.Status == "cancelling…" {
 					m.escArm = time.Time{}
 					m.Status = "cancelling…"
 					m.Refresh()
@@ -1877,6 +1890,9 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 						// steer/follow-up back into the editor
 						// (restoreQueuedMessagesToEditor) — the text the
 						// user already sent must survive the cancel.
+						if m.Pi == nil {
+							return escAbortMsg{err: fmt.Errorf("pi is not connected")}
+						}
 						steer, follow, _ := m.Pi.ClearQueue()
 						restored := append(steer, follow...)
 						_, err := m.Pi.Abort()

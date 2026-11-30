@@ -33,6 +33,37 @@ func (m Model) taskActive() bool {
 	return false
 }
 
+// hasRunningTool reports a tool block that has not finished yet. A stale
+// running block counts as live work, so Esc can still reach it instead of
+// being treated as an idle keypress.
+func (m Model) hasRunningTool() bool {
+	for i := range m.blocks {
+		if m.blocks[i].ToolStatus == "running" {
+			return true
+		}
+	}
+	return false
+}
+
+// hasInProgressTask reports any todo still marked in_progress, even when the
+// tracked runtime marker has not been synced yet. A stale in_progress task
+// is treated as live work for Esc/reconciler purposes.
+func (m Model) hasInProgressTask() bool {
+	for _, t := range m.Todos {
+		if t.Status == TodoInProgress {
+			return true
+		}
+	}
+	return false
+}
+
+// turnBusy reports that the agent (or a tool/task it owns) is still doing
+// work, even when pi's streaming flag or m.thinking has drifted out of sync.
+// Esc uses this so a running turn is cancellable instead of being ignored.
+func (m Model) turnBusy() bool {
+	return m.thinking || m.taskActive() || m.hasInProgressTask() || m.hasRunningTool() || m.pet.status.Busy()
+}
+
 // syncTaskRuntime starts metrics on the most recently updated in_progress
 // task and prunes them as soon as that task leaves the running state.
 func (m *Model) syncTaskRuntime() {
