@@ -283,6 +283,29 @@ func TestExpandToggleKey(t *testing.T) {
 	}
 }
 
+func TestPlanModeUsesDoubleInputBorder(t *testing.T) {
+	ta := textarea.New()
+	ta.SetHeight(3)
+	m := Model{ta: ta, winW: 100, hideSide: true, ModelLbl: "test"}
+	m.ta.SetWidth(m.mainW() - 6)
+	plain := strings.Split(stripANSI(m.renderInput()), "\n")
+	if !strings.HasPrefix(plain[0], "╭") || !strings.HasSuffix(plain[0], "╮") {
+		t.Fatalf("idle input must keep the rounded frame: %q", plain[0])
+	}
+	m.planOn = true
+	plan := strings.Split(stripANSI(m.renderInput()), "\n")
+	if !strings.HasPrefix(plan[0], "╔═ ") || !strings.Contains(plan[0], "PLAN") || !strings.HasSuffix(plan[0], "╗") {
+		t.Fatalf("plan input needs a double top border with its title: %q", plan[0])
+	}
+	if !strings.HasPrefix(plan[1], "║ ") || !strings.HasSuffix(plan[1], " ║") ||
+		!strings.HasPrefix(plan[len(plan)-1], "╚") || !strings.HasSuffix(plan[len(plan)-1], "╝") {
+		t.Fatalf("plan input needs double side/bottom borders: %q", plan[1])
+	}
+	if lipgloss.Width(plan[0]) != lipgloss.Width(plain[0]) || len(plan) != len(plain) {
+		t.Fatal("double border must not change the input frame geometry")
+	}
+}
+
 func TestRenderInputStatusTitle(t *testing.T) {
 	newInputModel := func() Model {
 		ta := textarea.New()

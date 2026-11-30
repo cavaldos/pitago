@@ -628,7 +628,7 @@ func (m Model) renderMcpWindow(d *Dialog) string {
 		lines = append(lines, toolStyle.Render("— no match —"))
 	}
 	lines = append(lines, "", toolStyle.Render(mcpFooter(d)))
-	return inputBox(d.Title, lines, innerW, cBorder)
+	return inputBox(d.Title, lines, innerW, cBorder, false)
 }
 
 // renderMcpRootWindow draws the /mcp server LIST: the centred title
@@ -987,7 +987,7 @@ func (m Model) renderMcpAddWindow(d *Dialog, innerW int) string {
 		lines = append(lines, d.Filter+cmdHiStyle.Render("▌"))
 	}
 	lines = append(lines, "", toolStyle.Render(mcpFooter(d)))
-	return inputBox(d.Title, lines, innerW, cBorder)
+	return inputBox(d.Title, lines, innerW, cBorder, false)
 }
 
 // mcpFooter is pi's footer, per screen: each menu names its own Enter

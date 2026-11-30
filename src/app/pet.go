@@ -128,6 +128,10 @@ func (m *Model) petSet(next petStatus) tea.Cmd {
 		m.pet.ticking = true
 		cmds = append(cmds, petTickCmd(m.petInterval()))
 	}
+	if next.Busy() && !m.shimmerTicking {
+		m.shimmerTicking = true
+		cmds = append(cmds, shimmerTickCmd())
+	}
 	switch len(cmds) {
 	case 0:
 		return nil

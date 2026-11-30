@@ -4,6 +4,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/charmbracelet/lipgloss"
+	"github.com/muesli/termenv"
+
 	tea "pitago/src/tui/ev"
 )
 
@@ -143,6 +146,29 @@ func TestToolGroupSummaryRunning(t *testing.T) {
 	out := stripANSI(m.renderBlocks())
 	if !strings.Contains(out, "2 tools…") {
 		t.Fatalf("running summary wrong:\n%s", out)
+	}
+}
+
+func TestRunningBashGroupShimmers(t *testing.T) {
+	profile := lipgloss.ColorProfile()
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	defer lipgloss.SetColorProfile(profile)
+	defer setShimmer(0)
+	m := New(nil, t.TempDir())
+	m.vp.Width, m.vp.Height = 120, 20
+	m.blocks = []Block{
+		{Kind: "tool", ToolName: "read", ToolStatus: "done"},
+		{Kind: "tool", ToolName: "bash", ToolStatus: "running", ToolArgs: "go test"},
+	}
+	setShimmer(0)
+	first := m.renderBlocks()
+	setShimmer(3)
+	second := m.renderBlocks()
+	if stripANSI(first) != stripANSI(second) {
+		t.Fatalf("group shimmer must not add glyphs:\n%s\n%s", first, second)
+	}
+	if first == second {
+		t.Fatal("group shimmer must recolor the summary with the tick")
 	}
 }
 

@@ -350,6 +350,9 @@ func blockKey(bl Block, cw int, hide, expand bool, theme string, tidy bool) uint
 	// A running tool's dot blinks, so each phase is its own cache entry.
 	if bl.Kind == "tool" && format.ToolStatusClass(bl.ToolStatus) == format.StatusRunning {
 		fmt.Fprintf(h, "\x00blink\x00%v", blinkOn())
+		if format.ToolKind(bl.ToolName) == format.KindShell {
+			fmt.Fprintf(h, "\x00shimmer\x00%d", shimmerFrame())
+		}
 	}
 	return h.Sum64()
 }
@@ -753,6 +756,26 @@ const (
 	toolFull             // ctrl+g: header + everything
 )
 
+// shimmerText sweeps a bright band over a live bash label without changing
+// its letters, matching the shimmer on the thinking/working title.
+func shimmerText(s string) string {
+	runes := []rune(s)
+	period := len(runes) + 8
+	head := shimmerFrame() % period
+	var b strings.Builder
+	for i, ch := range runes {
+		behind := (head - i + period) % period
+		st := toolStyle
+		if behind < 2 {
+			st = lipgloss.NewStyle().Bold(true).Foreground(cText)
+		} else if behind < 5 {
+			st = lipgloss.NewStyle().Foreground(cText)
+		}
+		b.WriteString(st.Render(string(ch)))
+	}
+	return b.String()
+}
+
 // compactToolBlock renders a tool call Claude Code style:
 //
 //	● Bash(go test ./...)
@@ -778,8 +801,13 @@ func compactToolBlock(bl Block, w int, level int) string {
 	args := strings.Join(strings.Fields(bl.ToolArgs), " ")
 
 	if level == toolCollapsed {
+		live := class == format.StatusRunning && format.ToolKind(bl.ToolName) == format.KindShell
 		avail := max(w-lipgloss.Width(name)-6, 8)
-		return dot + " " + nameSt.Render(name) + toolStyle.Render("("+Short(args, avail)+")")
+		lbl := Short(args, avail)
+		if live {
+			lbl = shimmerText(lbl)
+		}
+		return dot + " " + nameSt.Render(name) + toolStyle.Render("(") + lbl + toolStyle.Render(")")
 	}
 
 	// Opened: the whole call, wrapped, continuation rows indented.
@@ -801,6 +829,9 @@ func compactToolBlock(bl Block, w int, level int) string {
 	var lines []string
 	if class == format.StatusRunning {
 		lines = []string{"Running…"}
+		if format.ToolKind(bl.ToolName) == format.KindShell {
+			lines[0] = shimmerText(lines[0])
+		}
 	} else {
 		out := strings.TrimRight(bl.ToolResult, "\n")
 		lines = strings.Split(out, "\n")
@@ -1937,7 +1968,7 @@ func (m Model) headerText() string {
 	return Short(left, 48)
 }
 
-func (m Model) inputChrome() (border lipgloss.Color, title, left, right string) {
+func (m Model) inputChrome() (border lipgloss.Color, title, left, right string, double bool) {
 	border = cInput
 	left = "↵ send · / commands · @ files · ^P model · ^C quit"
 	plan := m.isPlanMode()
@@ -2011,6 +2042,7 @@ func (m Model) inputChrome() (border lipgloss.Color, title, left, right string) 
 	} else if m.thinking {
 		if plan {
 			border = cPlan
+			double = true
 			title = "PLAN · " + spinFrame(m.pet.tick) + " " + m.inputStatus() + agentTag
 		} else {
 			border = cGreen
@@ -2023,6 +2055,7 @@ func (m Model) inputChrome() (border lipgloss.Color, title, left, right string) 
 		}
 	} else if plan {
 		border = cPlan
+		double = true
 		title = "PLAN" + agentTag
 	} else if len(m.Dialogs) > 0 && !m.isInlineUI() {
 		border = cInputDim
@@ -2033,14 +2066,14 @@ func (m Model) inputChrome() (border lipgloss.Color, title, left, right string) 
 	if m.extStat != "" {
 		right = Short(m.extStat, 30) + " · " + right
 	}
-	return border, title, left, right
+	return border, title, left, right, double
 }
 
 func (m Model) inputHeight() int { return m.ta.Height() + m.chipH() + 3 }
 
 func (m Model) renderInput() string {
 	innerW := max(10, m.mainW()-4)
-	border, title, left, right := m.inputChrome()
+	border, title, left, right, double := m.inputChrome()
 	// The footer must stay exactly one visual row: the input box is a
 	// fixed 6 rows (textarea 3 + footer 1 + border 2) and the viewport
 	// math in Update assumes it. A long model/stats line used to wrap
@@ -2068,7 +2101,7 @@ func (m Model) renderInput() string {
 		lines = append(lines, m.chipRow(innerW))
 	}
 	lines = append(lines, foot)
-	return inputBox(title, lines, innerW, border)
+	return inputBox(title, lines, innerW, border, double)
 }
 
 // spinFrames is pi's working spinner: braille dots cycling on the input
@@ -2148,31 +2181,35 @@ func (m *Model) syncSideH() {
 
 // inputBox draws a rounded box with an optional live-status title spliced
 // into the top border (pi embeds its working status there while running).
-// Content lines are wrapped/padded to innerW; only the frame carries the
-// border color so typed text keeps its own colors. Total height matches
-// the old style box (textarea rows + chips 0/1 + footer + 2 border rows)
-// so the viewport math in Update stays valid.
-func inputBox(title string, lines []string, innerW int, border lipgloss.Color) string {
+// Plan mode uses the double-line frame; every glyph still takes one cell,
+// so the viewport math is unchanged. Content lines are wrapped/padded to
+// innerW; only the frame carries the border color so typed text keeps its
+// own colors.
+func inputBox(title string, lines []string, innerW int, border lipgloss.Color, double bool) string {
 	frame := lipgloss.NewStyle().Foreground(border)
+	tl, tr, bl, br, h, v := "╭", "╮", "╰", "╯", "─", "│"
+	if double {
+		tl, tr, bl, br, h, v = "╔", "╗", "╚", "╝", "═", "║"
+	}
 	var b strings.Builder
 	if title == "" {
-		b.WriteString(frame.Render("╭"+strings.Repeat("─", innerW+2)+"╮") + "\n")
+		b.WriteString(frame.Render(tl+strings.Repeat(h, innerW+2)+tr) + "\n")
 	} else {
 		title = Short(title, innerW-1)
 		fill := innerW - lipgloss.Width(title) - 1
 		if fill < 0 {
 			fill = 0
 		}
-		b.WriteString(frame.Render("╭─ ") + statusBarStyle.Render(title) +
-			frame.Render(" "+strings.Repeat("─", fill)+"╮") + "\n")
+		b.WriteString(frame.Render(tl+h+" ") + statusBarStyle.Render(title) +
+			frame.Render(" "+strings.Repeat(h, fill)+tr) + "\n")
 	}
 	wrap := lipgloss.NewStyle().Width(innerW)
 	for _, ln := range lines {
 		for _, wln := range strings.Split(wrap.Render(ln), "\n") {
-			b.WriteString(frame.Render("│ ") + wln + frame.Render(" │") + "\n")
+			b.WriteString(frame.Render(v+" ") + wln + frame.Render(" "+v) + "\n")
 		}
 	}
-	b.WriteString(frame.Render("╰" + strings.Repeat("─", innerW+2) + "╯"))
+	b.WriteString(frame.Render(bl + strings.Repeat(h, innerW+2) + br))
 	return b.String()
 }
 

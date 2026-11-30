@@ -676,6 +676,15 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.pet.ticking = false
 		return m, nil
 
+	case shimmerTickMsg:
+		if !m.ready || !m.shimmering() {
+			m.shimmerTicking = false
+			return m, nil
+		}
+		advanceShimmer()
+		m.Refresh()
+		return m, shimmerTickCmd()
+
 	case petFlashMsg:
 		// Stale timers (an older flash generation) must not cut a new status.
 		if msg.gen == m.pet.gen && (m.pet.status == petSuccess || m.pet.status == petError) {

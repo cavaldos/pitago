@@ -250,3 +250,82 @@ func TestToolBlockThreeLevels(t *testing.T) {
 		}
 	}
 }
+
+func TestRunningDotBlinksWithContrast(t *testing.T) {
+	profile := lipgloss.ColorProfile()
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	defer lipgloss.SetColorProfile(profile)
+	defer setBlink(false)
+	setBlink(false) // blinkOn -> lit dot
+	on := runningDot()
+	setBlink(true)
+	off := runningDot()
+	if stripANSI(on) != "●" || stripANSI(off) != "·" || on == off {
+		t.Fatalf("running dot must visibly toggle: %q / %q", on, off)
+	}
+}
+
+func TestShimmerTickerStepsAndStops(t *testing.T) {
+	defer setShimmer(0)
+	setShimmer(0)
+	m := Model{ready: true, thinking: true, shimmerTicking: true}
+	next, cmd := m.Update(shimmerTickMsg{})
+	m = next.(Model)
+	if cmd == nil || shimmerFrame() != 1 {
+		t.Fatalf("shimmer tick must step once and re-arm: frame=%d cmd=%v", shimmerFrame(), cmd)
+	}
+	m.thinking = false
+	next, cmd = m.Update(shimmerTickMsg{})
+	m = next.(Model)
+	if cmd != nil || m.shimmerTicking {
+		t.Fatal("shimmer ticker must stop when nothing shimmers")
+	}
+}
+
+func TestShimmerTextRecolorsWithoutChangingLetters(t *testing.T) {
+	profile := lipgloss.ColorProfile()
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	defer lipgloss.SetColorProfile(profile)
+	defer setShimmer(0)
+	setShimmer(0)
+	first := shimmerText("go test ./...")
+	setShimmer(4)
+	second := shimmerText("go test ./...")
+	if stripANSI(first) != "go test ./..." || stripANSI(second) != "go test ./..." {
+		t.Fatal("shimmer must not change the label")
+	}
+	if first == second {
+		t.Fatalf("shimmer must recolor the label as the tick advances: %q", first)
+	}
+}
+
+func TestRunningBashShimmerMovesWithTick(t *testing.T) {
+	profile := lipgloss.ColorProfile()
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	defer lipgloss.SetColorProfile(profile)
+	defer setShimmer(0)
+	bl := Block{Kind: "tool", ToolName: "bash", ToolArgs: "go test ./...", ToolStatus: "running"}
+	setShimmer(0)
+	first := (&Model{}).renderToolBlock(bl, 60)
+	setShimmer(3)
+	second := (&Model{}).renderToolBlock(bl, 60)
+	if stripANSI(first) != stripANSI(second) {
+		t.Fatalf("shimmer must not add glyphs to the bash row: %q / %q", first, second)
+	}
+	if first == second {
+		t.Fatal("shimmer must recolor the bash row with the tick")
+	}
+	if lipgloss.Width(stripANSI(second)) > 60 {
+		t.Fatalf("bash row must fit its column: %q", stripANSI(second))
+	}
+	if k0, k3 := func() uint64 { setShimmer(0); k := blockKey(bl, 60, false, false, "", false); setShimmer(3); return k }(), blockKey(bl, 60, false, false, "", false); k0 == k3 {
+		t.Fatal("the render cache must repaint the shimmer on each tick")
+	}
+	bl.ToolStatus = "done"
+	setShimmer(0)
+	doneFirst := (&Model{}).renderToolBlock(bl, 60)
+	setShimmer(3)
+	if doneFirst != (&Model{}).renderToolBlock(bl, 60) {
+		t.Fatal("finished bash must drop the shimmer")
+	}
+}

@@ -71,6 +71,9 @@ type TextSelection struct {
 
 type EditorView struct {
 	Title, Border string
+	DoubleBorder  bool // plan mode: repaint tview's frame with double glyphs
+	Shimmer       bool // live status title: sweep a highlight across its letters
+	ShimmerFrame  int  // advances with the pet tick
 	Hints, Status string
 	Rows          []EditorRow
 	Chips         string // empty if absent, otherwise one rich text row

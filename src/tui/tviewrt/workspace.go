@@ -85,7 +85,13 @@ func (p *workspace) drawMain(scr tcell.Screen, x, y, w, h int, v ev.WorkspaceVie
 	p.chat.View, p.chat.Base, p.chat.Jump = v.Chat, st.Normal, st.Open
 	p.chat.SetBackgroundColor(bg)
 	p.editor.view, p.editor.styles = v.Editor, st
-	p.editor.SetBackgroundColor(bg).SetTitle(tview.Escape(v.Editor.Title)).SetTitleColor(themeColor(palette.Muted)).SetBorderColor(themeColor(v.Editor.Border))
+	p.editor.titleColor = themeColor(palette.Muted)
+	p.editor.SetBackgroundColor(bg).SetTitleColor(p.editor.titleColor).SetBorderColor(themeColor(v.Editor.Border))
+	if v.Editor.Shimmer {
+		p.editor.SetTitle("") // painted per-character by drawShimmerTitle
+	} else {
+		p.editor.SetTitle(tview.Escape(v.Editor.Title))
+	}
 	editorH := 0
 	if len(v.Editor.Rows) > 0 {
 		editorH = min(h-headerH, len(v.Editor.Rows)+3)
@@ -209,13 +215,20 @@ func (p *richPane) Draw(scr tcell.Screen) {
 // Caret is cell-based, including wrapped text and wide grapheme clusters.
 type editorPane struct {
 	*tview.Box
-	cache  *cells.Cache
-	view   ev.EditorView
-	styles widgets.MenuBarStyles
+	cache      *cells.Cache
+	view       ev.EditorView
+	styles     widgets.MenuBarStyles
+	titleColor tcell.Color
 }
 
 func (p *editorPane) Draw(scr tcell.Screen) {
 	p.Box.DrawForSubclass(scr, p)
+	if p.view.DoubleBorder {
+		p.drawDoubleBorder(scr)
+	}
+	if p.view.Shimmer {
+		p.drawShimmerTitle(scr)
+	}
 	x, y, w, h := p.GetInnerRect()
 	if w <= 0 || h <= 0 {
 		return
@@ -250,6 +263,58 @@ func (p *editorPane) Draw(scr tcell.Screen) {
 		cells.DrawLine(scr, x, y+h-1, left-1, p.cache.ParseStyle(format.Short(p.view.Hints, left-1), style)[0])
 	}
 	cells.DrawLine(scr, x+left, y+h-1, w-left, p.cache.ParseStyle(status, style)[0])
+}
+
+// drawDoubleBorder repaints tview's single-line box glyphs. tview v0.42
+// keeps its border runes global, so this is the only per-widget override.
+func (p *editorPane) drawDoubleBorder(scr tcell.Screen) {
+	bx, by, bw, bh := p.GetRect()
+	if bw < 2 || bh < 2 {
+		return
+	}
+	_, bg, _ := p.styles.Normal.Decompose()
+	st := tcell.StyleDefault.Foreground(p.GetBorderColor()).Background(bg).Attributes(p.GetBorderAttributes())
+	for x := bx + 1; x < bx+bw-1; x++ {
+		scr.SetContent(x, by, '═', nil, st)
+		scr.SetContent(x, by+bh-1, '═', nil, st)
+	}
+	for y := by + 1; y < by+bh-1; y++ {
+		scr.SetContent(bx, y, '║', nil, st)
+		scr.SetContent(bx+bw-1, y, '║', nil, st)
+	}
+	scr.SetContent(bx, by, '╔', nil, st)
+	scr.SetContent(bx+bw-1, by, '╗', nil, st)
+	scr.SetContent(bx, by+bh-1, '╚', nil, st)
+	scr.SetContent(bx+bw-1, by+bh-1, '╝', nil, st)
+	tview.Print(scr, p.GetTitle(), bx+1, by, bw-2, tview.AlignLeft, p.titleColor)
+}
+
+// drawShimmerTitle sweeps a bright band across the live status title.
+// The phase comes from the pet tick, so it only moves while work runs.
+func (p *editorPane) drawShimmerTitle(scr tcell.Screen) {
+	bx, by, bw, _ := p.GetRect()
+	runes := []rune(p.view.Title)
+	if bw <= 2 || len(runes) == 0 {
+		return
+	}
+	if len(runes) > bw-2 {
+		runes = runes[:bw-2]
+	}
+	br, baseG, bb := p.titleColor.RGB()
+	_, back, _ := p.styles.Normal.Decompose()
+	period := len(runes) + 8
+	head := p.view.ShimmerFrame % period
+	for i, ch := range runes {
+		behind := (head - i + period) % period
+		mix := 0.0
+		if behind < 6 {
+			mix = float64(6-behind) / 6
+		}
+		r := br + int32(float64(255-br)*mix)
+		g := baseG + int32(float64(255-baseG)*mix)
+		b := bb + int32(float64(255-bb)*mix)
+		scr.SetContent(bx+1+i, by, ch, nil, tcell.StyleDefault.Foreground(tcell.NewRGBColor(r, g, b)).Background(back))
+	}
 }
 
 type toastPane struct {

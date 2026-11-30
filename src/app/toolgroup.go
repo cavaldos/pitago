@@ -107,6 +107,9 @@ func (m *Model) toolGroupKey(i int) uint64 {
 		}
 		if m.groupRunning(head) {
 			fmt.Fprintf(h, "\x00blink\x00%v", blinkOn())
+			if m.groupRunningBash(head) {
+				fmt.Fprintf(h, "\x00shimmer\x00%d", shimmerFrame())
+			}
 		}
 	}
 	return h.Sum64()
@@ -119,6 +122,19 @@ func (m *Model) groupRunning(head int) bool {
 		// echoes have none, and an empty status reads as running — without
 		// the kind guard the group dot blinks forever after the turn ends.
 		if bl.Kind == "tool" && format.ToolStatusClass(bl.ToolStatus) == format.StatusRunning {
+			return true
+		}
+	}
+	return false
+}
+
+// groupRunningBash reports whether a live agent shell call is folded into
+// this group; only those get the shimmer (local shell echoes are not tools).
+func (m *Model) groupRunningBash(head int) bool {
+	for _, k := range m.groupMembers(head) {
+		bl := m.blocks[k]
+		if bl.Kind == "tool" && format.ToolStatusClass(bl.ToolStatus) == format.StatusRunning &&
+			format.ToolKind(bl.ToolName) == format.KindShell {
 			return true
 		}
 	}
@@ -193,7 +209,13 @@ func (m *Model) renderToolGroupSummary(head, w int) string {
 	}
 	nameSt := lipgloss.NewStyle().Bold(true).Foreground(cText)
 	avail := max(w-2-lipgloss.Width(hint), 8)
-	row := dot + " " + nameSt.Render(Short(text, avail))
+	lbl := Short(text, avail)
+	if m.groupRunningBash(head) {
+		lbl = shimmerText(lbl)
+	} else {
+		lbl = nameSt.Render(lbl)
+	}
+	row := dot + " " + lbl
 	if lipgloss.Width(text) <= avail {
 		row += toolStyle.Render(hint)
 	}

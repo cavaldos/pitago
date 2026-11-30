@@ -40,9 +40,10 @@ func (m Model) NativeWorkspace() ev.WorkspaceView {
 			v.Sidebar = rows
 		}
 	}
-	border, title, left, right := m.inputChrome()
-	v.Editor = ev.EditorView{Title: title, Border: string(border), Hints: left, Status: right,
-		Rows: m.ta.VisibleRows(), PromptColor: string(cInput)}
+	border, title, left, right, double := m.inputChrome()
+	v.Editor = ev.EditorView{Title: title, Border: string(border), DoubleBorder: double, Hints: left, Status: right,
+		Shimmer:      m.thinking || m.shellRunning || m.compacting || m.branchSummarizing,
+		ShimmerFrame: shimmerFrame(), Rows: m.ta.VisibleRows(), PromptColor: string(cInput)}
 	if !m.ta.Focused() {
 		v.Editor.PromptColor = string(cMuted)
 	}

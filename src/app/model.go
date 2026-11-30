@@ -248,6 +248,7 @@ type Model struct {
 	imgCursor           int         // selected chip while trayFocus
 	trayRet             int         // input offset to restore on Esc
 	pet                 petState
+	shimmerTicking      bool // a fast shimmer ticker is already armed
 	task                taskRuntime
 	Subagents           []SubagentRow   // subagent presence (sidebar SUBAGENTS + /subagent-herd overlay)
 	subagentsAt         time.Time       // last subagent disk scan (throttled by subagentScanTTL)
