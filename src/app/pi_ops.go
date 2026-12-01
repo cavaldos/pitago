@@ -96,6 +96,8 @@ func (m *Model) runBashCmd(command string, exclude bool, text string) tea.Cmd {
 	m.pushHist(text)
 	m.histIdx = -1
 	m.bashRunning = true
+	m.bashSeq++
+	m.bashCommand = command
 	m.Status = "running " + Short(command, 60) + "…"
 	m.ta.Reset()
 	m.closeAt()
@@ -123,11 +125,11 @@ func (m *Model) bashCmd(command string, exclude bool) tea.Cmd {
 // handlePiOp applies the outcome of a pi command pitago issued itself. It
 // is the Update arm for PiOpMsg.
 func (m Model) handlePiOp(msg PiOpMsg) (tea.Model, tea.Cmd) {
-	if msg.Op == "bash" || msg.Op == "abort-retry" {
-		m.bashRunning = false
-		if msg.Op == "abort-retry" {
-			m.retrying = false
-		}
+	switch msg.Op {
+	case "bash":
+		m.bashRunning, m.bashCommand = false, ""
+	case "abort-retry":
+		m.retrying = false
 	}
 	if msg.Op == "compact" && m.compactAborted && msg.Err != nil {
 		// Esc on "(escape to cancel)" makes pi's abort land first:
@@ -213,11 +215,13 @@ func (m *Model) addBashBlock(msg PiOpMsg) {
 
 // abortBashCmd cancels a running "!cmd" (pi: Esc → session.abortBash()).
 func (m *Model) abortBashCmd() tea.Cmd {
-	m.bashRunning = false
 	m.Status = "cancelling bash…"
 	m.Refresh()
 	return func() tea.Msg {
-		return PiOpMsg{Op: "bash", Notice: "bash cancelled", Err: m.Pi.AbortBash()}
+		if err := m.Pi.AbortBash(); err != nil {
+			return PiOpMsg{Op: "abort-bash", Err: err}
+		}
+		return nil // the original bash RPC reports when the process actually ends
 	}
 }
 

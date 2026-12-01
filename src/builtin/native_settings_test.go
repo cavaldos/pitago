@@ -12,6 +12,20 @@ import (
 	"pitago/src/tui/ev"
 )
 
+func TestShellsBuiltinOpensAnEmptyList(t *testing.T) {
+	m := app.New(nil, t.TempDir())
+	m.UseBuiltins(All(), Confirmers())
+	var state ev.Model = m
+	for _, r := range "/shells" {
+		state, _ = state.Update(ev.KeyMsg{Type: ev.KeyRunes, Runes: []rune{r}})
+	}
+	state, _ = state.Update(ev.KeyMsg{Type: ev.KeyEnter})
+	v, ok := state.(ev.SettingsProvider).NativeSettings()
+	if !ok || v.Title != "Active shells" || v.Message != "No active shells." {
+		t.Fatalf("/shells did not open its picker: %+v", v)
+	}
+}
+
 func TestNativeSettingsApplyPersists(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

@@ -256,14 +256,18 @@ func TestEscAbortsARunningBashCommand(t *testing.T) {
 	if cmd == nil {
 		t.Fatal("Esc must abort the running command")
 	}
-	if _, ok := cmd().(PiOpMsg); !ok {
-		t.Fatal("the abort must report a PiOpMsg")
+	if got := cmd(); got != nil {
+		t.Fatalf("successful abort acknowledges cancellation, not process exit: %v", got)
 	}
 	if countType(log(), "abort_bash") != 1 {
 		t.Errorf("commands = %v, want one abort_bash", typesInLog(log()))
 	}
+	if !um.(Model).bashRunning {
+		t.Error("the TUI must show the running command until its original RPC ends")
+	}
+	um, _ = um.Update(PiOpMsg{Op: "bash"})
 	if um.(Model).bashRunning {
-		t.Error("the TUI must stop showing a running command after the abort")
+		t.Error("the TUI must clear the indicator when the original RPC ends")
 	}
 }
 

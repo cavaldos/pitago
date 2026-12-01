@@ -18,6 +18,8 @@ import (
 // Multi-pane and special-key dialogs use dedicated views instead.
 func nativePickerKind(d *Dialog) bool {
 	switch d.Kind {
+	case shellListKind:
+		return true
 	case "recent", "yank", "fork", "logout", "thinking", "blockactions", "palette":
 		return len(d.Options) > 0
 	case "ui":
@@ -66,8 +68,13 @@ func pickerFor(d *Dialog) tea.OpenPickerMsg {
 	if d.Cursor >= 0 && d.Cursor < len(d.FIdx) {
 		sel = strconv.Itoa(d.FIdx[d.Cursor])
 	}
+	message := d.Message
+	if d.Kind == shellListKind && len(items) == 0 {
+		items = []tea.PickerItem{{Label: message, Disabled: true}}
+		message = ""
+	}
 	return tea.OpenPickerMsg{
-		Tag: d.pickerTag, Title: d.Title, Message: d.Message,
+		Tag: d.pickerTag, Title: d.Title, Message: message,
 		Items: items, Selected: sel, Filterable: filterableDialog(d), Filter: d.Filter,
 		Footer: "↑↓ move · Enter select · Esc close · click to pick",
 	}

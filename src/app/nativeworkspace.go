@@ -15,13 +15,17 @@ func (m Model) NativeWorkspace() ev.WorkspaceView {
 	if !m.ready {
 		return ev.WorkspaceView{MainWidth: m.winW, Header: "starting…"}
 	}
-	var team *Dialog
+	var document *ev.DocumentView
 	if len(m.Dialogs) > 0 && isDocumentDialog(m.Dialogs[0]) {
 		d := m.Dialogs[0]
-		if d.Kind != "team" {
+		switch d.Kind {
+		case "team":
+			document = m.nativeTeam(d)
+		case shellDetailKind:
+			document = m.nativeShellDetail(d)
+		default:
 			return m.nativeDocument(d)
 		}
-		team = d
 	}
 	layout := m.workspaceLayout()
 	v := ev.WorkspaceView{MainWidth: m.mainW(), Header: m.headerText(),
@@ -52,9 +56,7 @@ func (m Model) NativeWorkspace() ev.WorkspaceView {
 		v.Editor.Chips = m.chipRow(max(10, m.mainW()-4))
 	}
 	v.Toasts = m.nativeToasts()
-	if team != nil {
-		v.Document = m.nativeTeam(team)
-	}
+	v.Document = document
 	return v
 }
 
@@ -91,6 +93,8 @@ func (m Model) transcriptView(vp viewport.Model) ev.TranscriptView {
 type workspaceLayout struct {
 	chat         viewport.Model
 	above, below []ev.PanelView
+	shellTop     int
+	shellRows    []shellActivityRow
 }
 
 func (m Model) workspaceLayout() workspaceLayout {
@@ -102,10 +106,13 @@ func (m Model) workspaceLayout() workspaceLayout {
 		teamView.Width = m.teamPanelPaintedWidth()
 	}
 	tasks := m.renderTaskWidget()
+	shellRows := m.shellWidgetRows()
 	budget := m.extPanelBudget(teamView.Height())
 	extAbove := m.renderExtWidgets("aboveEditor", budget)
 	extBelow := m.renderExtWidgets("belowEditor", max(0, budget-panelHeight(extAbove)))
-	out := workspaceLayout{chat: m.chatGeometryByHeight(inline, teamView.Height(), panelHeight(tasks)+panelHeight(extAbove)+panelHeight(extBelow))}
+	extra := len(shellRows) + panelHeight(tasks) + panelHeight(extAbove) + panelHeight(extBelow)
+	out := workspaceLayout{chat: m.chatGeometryByHeight(inline, teamView.Height(), extra), shellRows: shellRows}
+	out.shellTop = 1 + out.chat.Height
 	add := func(dst *[]ev.PanelView, panel ev.PanelView) {
 		if panel.Text != "" {
 			*dst = append(*dst, panel)
@@ -116,7 +123,9 @@ func (m Model) workspaceLayout() workspaceLayout {
 	}
 	if m.TeamWidgetPlacement != "belowEditor" {
 		add(&out.above, teamView)
+		out.shellTop += teamView.Height()
 	}
+	add(&out.above, ev.PanelView{Text: m.renderShellWidget(shellRows)})
 	add(&out.above, ev.PanelView{Text: tasks})
 	add(&out.above, ev.PanelView{Text: extAbove})
 	if inline && !m.nativePickerOpen() {

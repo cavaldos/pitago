@@ -76,8 +76,14 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if km, ok := msg.(tea.KeyMsg); ok && m.followRemote && km.Type == tea.KeyCtrlD {
 		return m, m.detachLive()
 	}
-	if _, ok := msg.(piEventMsg); ok && m.followRemote {
-		return m, nil
+	if pm, ok := msg.(piEventMsg); ok {
+		changed := m.trackAgentShell(pm.Event)
+		if m.followRemote {
+			if changed {
+				m.refreshSidebar(time.Now())
+			}
+			return m, nil
+		}
 	}
 	if d := m.settingsDialog(); d != nil {
 		switch p := msg.(type) {
@@ -124,6 +130,9 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// click/drag line selection in the code pane.
 			if d := m.Dialogs[0]; d.Kind == focusKind {
 				return m.updateFocusMouse(d, mm)
+			}
+			if d := m.Dialogs[0]; d.Kind == shellDetailKind {
+				return m.updateShellDetailMouse(d, mm)
 			}
 			if d := m.Dialogs[0]; d.Kind == "notification" &&
 				(mm.Button == tea.MouseButtonWheelUp || mm.Button == tea.MouseButtonWheelDown) {
@@ -196,6 +205,10 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		switch tm := msg.(type) {
+		case PiOpMsg:
+			if tm.Op != "bash" && tm.Op != "abort-bash" && tm.Op != "shell-stop" {
+				return m, nil
+			}
 		case TrajectoryMsg:
 			// Live refreshes target the open /trajectory window itself;
 			// a fresh /trajectory run stays swallowed like before.
@@ -372,7 +385,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.histIdx = -1
 		// A fresh pi process has no bash running and no retry in flight;
 		// stale latches would block Esc and "!cmd" forever.
-		m.bashRunning = false
+		m.bashRunning, m.bashCommand = false, ""
 		m.retrying = false
 		m.restore(msg.msgs)
 		m.Status = "ready"
@@ -1273,6 +1286,8 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.Pi = msg.client
+		m.agentShells = nil
+		m.bashRunning, m.bashCommand = false, ""
 		if m.liveBridge != nil {
 			m.liveBridge.SetOwnPID(msg.client.PID())
 		}
@@ -1526,6 +1541,12 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, cmd
 			}
 		}
+		if msg.Action == tea.MouseActionRelease && !m.sel.Active && (msg.Button == tea.MouseButtonLeft || msg.Button == tea.MouseButtonNone) {
+			if row, ok := m.shellWidgetAt(msg.X, msg.Y); ok {
+				m.Dialogs = append(m.Dialogs, &Dialog{Kind: shellDetailKind, shellDetail: &row})
+				return m, nil
+			}
+		}
 		// App-owned chat drag selection (left press/motion/release).
 		// Sidebar clicks/wheel/dialogs fall through untouched.
 		if m2, cmd, handled := m.updateSelection(msg); handled {
@@ -1563,6 +1584,10 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// MCP Servers / Todos / WORKSPACE headers fold like PLUGINS.
 			if key := m.sideFoldAt(msg.X, msg.Y); key != "" {
 				m.ToggleSideFold(key)
+				return m, nil
+			}
+			if row, ok := m.shellRowAt(msg.X, msg.Y); ok {
+				m.Dialogs = append(m.Dialogs, &Dialog{Kind: shellDetailKind, shellDetail: &row})
 				return m, nil
 			}
 			// SUBAGENTS truncation line → herd overlay (RECENT MODELS
@@ -1706,12 +1731,6 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// (warning pinned to the sidebar corner) and auto-disarms.
 			// Esc is the double-press mid-turn cancel key (same window).
 			if m.quitArmed() {
-				// Stop the live transport on the way out: a tail is a
-				// goroutine we own, and leaving it reading a foreign
-				// session file after the window is gone is a leak, not a
-				// feature.
-				m.StopLiveTransport()
-				m.stopShell() // a leaked `sh` must not outlive pitago
 				return m, tea.Quit
 			}
 			m.quitArm = time.Now()
@@ -1934,6 +1953,10 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		case tea.KeyEnter:
+			if m.shellOn && strings.TrimSpace(m.ta.Value()) == "/shells" {
+				m.ta.Reset()
+				return m, m.OpenShells()
+			}
 			// Shell mode: Enter runs the line in the local persistent
 			// shell. Nothing is sent to pi.
 			if m.shellOn {
@@ -2293,7 +2316,7 @@ func (m Model) applyEvent(ev pirpc.Event) (tea.Model, tea.Cmd) {
 	case "pi_exited":
 		m.thinking = false
 		m.escArm = time.Time{}
-		m.bashRunning = false
+		m.bashRunning, m.bashCommand = false, ""
 		m.retrying = false
 		m.compacting = false
 		m.compactReason = ""
@@ -3022,6 +3045,8 @@ func (m Model) updateDialog(km tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.updateTreeSummary(km, d)
 	case treeCustomKind:
 		return m.updateTreeCustom(km, d)
+	case shellDetailKind:
+		return m.updateShellDetail(d, km)
 	}
 	if d.Kind == "btw" {
 		return m.updateBtwDialog(km, d)
@@ -3508,6 +3533,10 @@ func (m Model) confirmDialog(d *Dialog) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	ri := d.FIdx[d.Cursor]
+	if d.Kind == shellListKind {
+		m.Dialogs = append([]*Dialog{{Kind: shellDetailKind, shellDetail: &d.shellChoices[ri]}}, m.Dialogs...)
+		return m, nil
+	}
 	if fn, ok := m.confirm[d.Kind]; ok {
 		before := len(m.Dialogs)
 		nm, cmd := fn(&m, d, ri)

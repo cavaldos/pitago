@@ -520,6 +520,8 @@ func (r *Runtime) openPicker(m ev.OpenPickerMsg) {
 		}
 		done = true
 		delete(r.pickers, tag)
+		// A mouse click can leave focus on the picker after it closes.
+		r.app.SetFocus(r.ov)
 		r.dispatch(res)
 	}
 	p.OnSelect = func(id string) { finish(ev.PickerResultMsg{Tag: tag, ID: id}) }

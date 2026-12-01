@@ -112,19 +112,21 @@ func TestCtrlCInterruptsRunningShellLine(t *testing.T) {
 	}
 }
 
-// Esc kills what the shell started too: a background child must not keep
-// running (and holding the output pipe) after shell mode is gone.
-func TestShellCloseKillsChildren(t *testing.T) {
+// TUI shutdown must kill the idle shell's background children too.
+func TestShutdownKillsLocalShellChildren(t *testing.T) {
 	requireShell(t)
 	p, err := startShell("/bin/sh", t.TempDir(), 1)
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(p.close)
+	m := New(nil, t.TempDir())
+	m.shell = p
 	r := runWithin(t, p, "sleep 60 >/dev/null 2>&1 & echo $!")
-	if r.out == "" {
-		t.Fatal("no child pid")
+	if r.out == "" || !processAlive(t, r.out) {
+		t.Fatalf("no live background child: %v", r)
 	}
-	p.close()
+	m.Shutdown()
 	for i := 0; i < 200; i++ {
 		if !processAlive(t, r.out) {
 			return

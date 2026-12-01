@@ -62,7 +62,7 @@ func (m Model) runLiveTail() tea.Cmd {
 // Both are stopped unconditionally and idempotently rather than switching on
 // the recorded source: at most one is ever live, and a tail that outlived a
 // detach would keep pushing a foreign transcript into a window that is back
-// on its own session. Exported because /quit is a quit path too (src/builtin).
+// on its own session.
 func (m *Model) StopLiveTransport() {
 	if m.liveBridge != nil {
 		m.liveBridge.Stop()

@@ -1433,9 +1433,6 @@ func All() []app.Builtin {
 			}
 		}),
 		pi("quit", "Quit pi", "/quit", func(m *app.Model, arg string) tea.Cmd {
-			// Same reason as the Ctrl+C path: a live tail is a goroutine
-			// pitago owns and must not outlive the window.
-			m.StopLiveTransport()
 			return tea.Quit
 		}),
 		pi("session", "Show session info and stats", "/session", func(m *app.Model, arg string) tea.Cmd {
@@ -1459,6 +1456,13 @@ func All() []app.Builtin {
 			Origin: OriginPitago,
 			Run: func(m *app.Model, arg string) tea.Cmd {
 				return m.OpenRecents()
+			},
+		},
+		{
+			Name: "shells", Desc: "Inspect and stop active shells", Usage: "/shells",
+			Origin: OriginPitago,
+			Run: func(m *app.Model, arg string) tea.Cmd {
+				return m.OpenShells()
 			},
 		},
 		{

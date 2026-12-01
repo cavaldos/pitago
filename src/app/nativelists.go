@@ -14,7 +14,7 @@ import (
 // tview list. Everything else can use the same reducer-backed row selection.
 func isDocumentDialog(d *Dialog) bool {
 	switch d.Kind {
-	case focusKind, treeKind, treeSummaryKind, treeCustomKind, oauthKind, "team":
+	case focusKind, treeKind, treeSummaryKind, treeCustomKind, oauthKind, "team", shellDetailKind:
 		return true
 	case "subagent-herd":
 		return d.SubDetail
@@ -84,6 +84,8 @@ func (m Model) nativeDialog(d *Dialog, v ev.SettingsView) ev.SettingsView {
 		v.Details = strings.Join(lines[min(max(d.TrajOff, 0), max(0, len(lines)-1)):], "\n")
 	case "askUser":
 		v.Help = "↑↓ choose · Enter confirm · Esc cancel"
+	case shellListKind:
+		v.Help = "↑↓ move · Enter view · Esc close"
 	case "quota":
 		// The list names the providers; the details pane draws the selected
 		// one as the same panel the sidebar shows (title, bars, verdict).

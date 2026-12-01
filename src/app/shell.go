@@ -121,6 +121,10 @@ type shellProc struct {
 	cmd   *exec.Cmd
 	bin   string // the program this shell runs (decides the marker spelling)
 	in    *os.File
+	out   *os.File
+	kill  func()
+	stop  chan struct{}
+	once  sync.Once
 	lines chan string // closed by the reader goroutine when the shell exits
 	gen   int         // shell generation this process belongs to
 	// exited is set once the child has been reaped; dead() reads it
@@ -132,7 +136,6 @@ type shellProc struct {
 func startShell(bin, dir string, gen int) (*shellProc, error) {
 	cmd := exec.Command(bin)
 	cmd.Dir = dir // the session cwd, so the shell starts where the user is
-	shellSetGroup(cmd)
 	// Own pipes rather than StdinPipe/StdoutPipe: exec closes the ones it
 	// creates inside Wait, which would race the reader goroutine on a
 	// process that outlives a single Wait by design.
@@ -149,21 +152,20 @@ func startShell(bin, dir string, gen int) (*shellProc, error) {
 	cmd.Stdin = inR
 	cmd.Stdout = outW
 	cmd.Stderr = outW // one stream, in order: stderr is not reordered around stdout
-	if err := cmd.Start(); err != nil {
-		inR.Close()
+	kill, err := shellStart(cmd)
+	inR.Close()
+	outW.Close()
+	if err != nil {
 		inW.Close()
 		outR.Close()
-		outW.Close()
 		return nil, err
 	}
-	inR.Close()  // the child holds its own copy now
-	outW.Close() // ditto: the reader goroutine owns the read end
-	p := &shellProc{cmd: cmd, bin: bin, in: inW, lines: make(chan string, 512), gen: gen}
+	p := &shellProc{cmd: cmd, bin: bin, in: inW, out: outR, kill: kill, stop: make(chan struct{}), lines: make(chan string, 512), gen: gen}
 	if init := p.initCmd(); init != "" {
 		// Written before any command, so it is in place for the first line.
 		_, _ = io.WriteString(inW, init)
 	}
-	go p.read(outR)
+	go p.read()
 	go func() {
 		_ = cmd.Wait()
 		p.exited.Store(true)
@@ -173,13 +175,17 @@ func startShell(bin, dir string, gen int) (*shellProc, error) {
 
 // read forwards the shell's output line by line until the shell exits. The
 // close of the channel is the exit signal every pending run waits on.
-func (p *shellProc) read(r *os.File) {
+func (p *shellProc) read() {
 	defer close(p.lines)
-	defer r.Close()
-	sc := bufio.NewScanner(r)
+	defer p.out.Close()
+	sc := bufio.NewScanner(p.out)
 	sc.Buffer(make([]byte, 0, 64*1024), shellScanMax)
 	for sc.Scan() {
-		p.lines <- sc.Text()
+		select {
+		case p.lines <- sc.Text():
+		case <-p.stop:
+			return
+		}
 	}
 }
 
@@ -288,18 +294,18 @@ func (p *shellProc) wrapCommand(command string) string {
 // initCmd), finishes the line with a non-zero status and prints the
 // marker, so the line ends the normal way. No-op on Windows.
 func (p *shellProc) interrupt() {
-	shellSignalGroup(p.cmd, true)
+	shellInterrupt(p.cmd)
 }
 
-// close kills the shell and everything it started (a backgrounded or
-// still-running child would otherwise keep the output pipe open and
-// outlive pitago). It is safe to call twice (Esc then quit).
+// close kills the shell's process group or job and releases its reader even
+// if nobody is consuming output from an idle shell's background commands.
 func (p *shellProc) close() {
-	_ = p.in.Close()
-	if p.cmd != nil && p.cmd.Process != nil {
-		shellSignalGroup(p.cmd, false)
-		_ = p.cmd.Process.Kill()
-	}
+	p.once.Do(func() {
+		close(p.stop)
+		p.kill()
+		_ = p.in.Close()
+		_ = p.out.Close()
+	})
 }
 
 // shellOutMsg is the result of one shell line. proc is handed back to the
@@ -368,12 +374,20 @@ func (m *Model) interruptShell() {
 	m.Refresh()
 }
 
-// stopShell kills the persistent shell, if any. Called on quit as well as on
-// exit, so a leaked `sh` never outlives pitago.
+// stopShell kills the persistent shell, if any.
 func (m *Model) stopShell() {
 	if m.shell != nil {
 		m.shell.close()
 		m.shell = nil
+	}
+}
+
+// Shutdown releases the processes and transports owned by the final TUI model.
+func (m Model) Shutdown() {
+	m.stopShell()
+	m.StopLiveTransport()
+	if m.Pi != nil {
+		m.Pi.Close()
 	}
 }
 

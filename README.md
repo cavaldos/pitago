@@ -137,7 +137,17 @@ Click the menu bar, sidebar rows, or prompt (to place the cursor). Right-click f
 
 Type `!` on an **empty** input to switch the editor into a local shell: `Enter` runs the line, `Esc`
 leaves the mode and kills the process. Nothing typed in shell mode ever reaches pi — no turn, no
-session entry — so the command is yours, not the model's. (`!cmd` still goes to pi, unchanged.)
+session entry — so the command is yours, not the model's. (`!cmd` still goes to pi.)
+
+The editor footer shows the local shell's name and PID even between commands, and shows active Pi
+shell commands. Click a **Shells** row next to the task list above the editor to see its source,
+status, PID when available, and full command (enable the mouse with `Alt+M` if needed). The right
+sidebar also lists all active shells. Run `/shells` and press Enter on a row to open its details
+from the keyboard. In the details, press `s` or click **[s] Stop** to stop the selected shell. For an
+Agent shell, press `y` to confirm cancelling the entire Agent turn.
+When Pitago quits, it stops the local shell tree and asks its own Pi process to shut
+down before forcing it to exit. External Pi sessions and jobs that detach from the managed shell tree
+are not controlled by Pitago.
 
 | Key               | Action                                                                                            |
 | ----------------- | ------------------------------------------------------------------------------------------------- |

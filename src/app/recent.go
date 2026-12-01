@@ -32,6 +32,9 @@ func (m Model) sideModelRows() int {
 // MODELS header from the sections currently visible.
 func (m Model) sideRowsBeforeRecent() int {
 	n := 0
+	if len(m.sideShellRows) > 0 {
+		n += len(m.sideShellRows) + 2 // Shells header and separator
+	}
 	if m.SideVisible(SidePet) {
 		n += m.petRows() // style-dependent: ascii 5, classic 2
 	}

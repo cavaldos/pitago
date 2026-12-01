@@ -73,18 +73,21 @@ type Dialog struct {
 	OAuthConn         map[string]bool // login: provider -> oauth connected in pi
 	LoginCounts       map[string]int  // login: provider -> saved key count
 	Settings          SettingsState
-	LoginProvider     string      // login flow: provider id
-	LoginEnv          string      // login flow: env var
-	TrajOff           int         // trajectory/team dialog: detail scroll offset (lines)
-	TrajIDs           []string    // trajectory: session entry id per step (keeps the selection across live reloads)
-	TrajNewest        string      // trajectory: entry id of the newest step the cursor last jumped to
-	TeamTab           string      // team dialog: workers | inspect | console | cost
-	TeamFollow        bool        // team dialog: follow worker activity
-	TeamDetail        bool        // team dialog: focused worker detail view
-	TeamReturnMessage string      // dashboard text restored by Esc from worker detail
-	TeamReturnCursor  int         // selected worker restored by Esc from worker detail
-	UpdateTo          string      // update flow: target tag (Kind "update")
-	ShortcutCmd       string      // cmdshortcut capture: /command being assigned ("" = none)
+	LoginProvider     string             // login flow: provider id
+	LoginEnv          string             // login flow: env var
+	TrajOff           int                // trajectory/team dialog: detail scroll offset (lines)
+	TrajIDs           []string           // trajectory: session entry id per step (keeps the selection across live reloads)
+	TrajNewest        string             // trajectory: entry id of the newest step the cursor last jumped to
+	TeamTab           string             // team dialog: workers | inspect | console | cost
+	TeamFollow        bool               // team dialog: follow worker activity
+	TeamDetail        bool               // team dialog: focused worker detail view
+	TeamReturnMessage string             // dashboard text restored by Esc from worker detail
+	TeamReturnCursor  int                // selected worker restored by Esc from worker detail
+	UpdateTo          string             // update flow: target tag (Kind "update")
+	ShortcutCmd       string             // cmdshortcut capture: /command being assigned ("" = none)
+	shellChoices      []shellActivityRow // stable targets for the /shells picker
+	shellDetail       *shellActivityRow
+	shellConfirm      bool        // confirm canceling the whole Agent turn
 	SubDetail         bool        // subagents overlay: detail pane open
 	SubID             string      // subagents overlay: focused row ID (detail + steer target)
 	SubSize           int         // subagents overlay: detail size preset (^O cycles)
@@ -275,40 +278,41 @@ type Model struct {
 	taskDisplay         taskDisplay       // resolved tasks-config.json display settings, refreshed by loadTaskDisplay
 	builtins            []Builtin
 	confirm             map[string]ConfirmFunc
-	expandTools         bool      // Ctrl+G: expand every tool block (write/read/diff previews), pi-style
-	quitArm             time.Time // first Ctrl+C timestamp (second press within window quits)
-	quitGen             int       // arm generation (stale disarm ticks ignored)
-	escArm              time.Time // first Esc timestamp while running (second press within window cancels)
-	escGen              int       // arm generation (stale disarm ticks ignored)
-	plugAction          string    // pending plugin op awaiting second confirm (auth gate)
-	plugSpec            string    // pending plugin spec (cleared on confirm/cancel/timeout)
-	plugAt              time.Time // first press timestamp for the pending plugin op
-	plugBusyAction      string    // running plugin op: "install" | "remove" ("" = idle)
-	plugBusySpec        string    // running plugin op spec (spinner row + duplicate gate)
-	plugBusyAt          time.Time // when the running op started (elapsed counter)
-	plugBusyFrame       int       // spinner frame index, advanced by PluginTickMsg
-	plugNote            string    // short-lived hub line: confirm prompt / op result
-	plugNoteHide        time.Time // when plugNote stops showing (0 = no note)
-	renderCache         []string  // per-block rendered output (renderBlocks reuses clean history)
-	renderCacheKey      []uint64  // fingerprint parallel to renderCache (see blockKey)
-	blockLine           []int     // transcript line where each block starts (parallel to m.blocks; hidden/skip blocks share the next visible line)
-	blockRows           []int     // rendered start line of each block (mouse hit-testing)
-	toolGroup           []int     // head index of each block's folded tool-call run, -1 if none (see toolgroup.go)
-	chatLines           []string  // absolute rendered chat content lines (selection source)
-	gutterCols          []int     // leading gutter cells per chat line (0 or 2), parallel to chatLines
-	sel                 Selection // chat-column drag selection state
-	LastPressAt         time.Time // last single-click timestamp (double-click detection)
-	LastPressLine       int       // line of last single-click
-	jumpBlock           int       // block index carrying the "jumped here" mark (-1 = no mark; New sets it, a Model literal without it would mark block 0)
-	chatContent         string    // transcript string currently loaded into vp (setChatContent skips an unchanged re-measure)
-	hoverOn             bool      // pointer rests on a clickable sidebar row
-	hoverBlock          int       // 1 + index of the tool/thinking block under the pointer, 0 none
-	hoverY              int       // screen row of that pointer
-	hoverLevel          string    // thinking level under the pointer, "" none
-	sideCache           string    // last built sidebar content (streaming reuses within sideThrottle)
-	sideCacheAt         time.Time // last sidebar rebuild
-	lastPaint           time.Time // last chat viewport paint (streaming coalesces to streamFrame)
-	pendingPaint        bool      // a coalesced paint is waiting on its flush tick
+	expandTools         bool               // Ctrl+G: expand every tool block (write/read/diff previews), pi-style
+	quitArm             time.Time          // first Ctrl+C timestamp (second press within window quits)
+	quitGen             int                // arm generation (stale disarm ticks ignored)
+	escArm              time.Time          // first Esc timestamp while running (second press within window cancels)
+	escGen              int                // arm generation (stale disarm ticks ignored)
+	plugAction          string             // pending plugin op awaiting second confirm (auth gate)
+	plugSpec            string             // pending plugin spec (cleared on confirm/cancel/timeout)
+	plugAt              time.Time          // first press timestamp for the pending plugin op
+	plugBusyAction      string             // running plugin op: "install" | "remove" ("" = idle)
+	plugBusySpec        string             // running plugin op spec (spinner row + duplicate gate)
+	plugBusyAt          time.Time          // when the running op started (elapsed counter)
+	plugBusyFrame       int                // spinner frame index, advanced by PluginTickMsg
+	plugNote            string             // short-lived hub line: confirm prompt / op result
+	plugNoteHide        time.Time          // when plugNote stops showing (0 = no note)
+	renderCache         []string           // per-block rendered output (renderBlocks reuses clean history)
+	renderCacheKey      []uint64           // fingerprint parallel to renderCache (see blockKey)
+	blockLine           []int              // transcript line where each block starts (parallel to m.blocks; hidden/skip blocks share the next visible line)
+	blockRows           []int              // rendered start line of each block (mouse hit-testing)
+	toolGroup           []int              // head index of each block's folded tool-call run, -1 if none (see toolgroup.go)
+	chatLines           []string           // absolute rendered chat content lines (selection source)
+	gutterCols          []int              // leading gutter cells per chat line (0 or 2), parallel to chatLines
+	sel                 Selection          // chat-column drag selection state
+	LastPressAt         time.Time          // last single-click timestamp (double-click detection)
+	LastPressLine       int                // line of last single-click
+	jumpBlock           int                // block index carrying the "jumped here" mark (-1 = no mark; New sets it, a Model literal without it would mark block 0)
+	chatContent         string             // transcript string currently loaded into vp (setChatContent skips an unchanged re-measure)
+	hoverOn             bool               // pointer rests on a clickable sidebar row
+	hoverBlock          int                // 1 + index of the tool/thinking block under the pointer, 0 none
+	hoverY              int                // screen row of that pointer
+	hoverLevel          string             // thinking level under the pointer, "" none
+	sideCache           string             // last built sidebar content (streaming reuses within sideThrottle)
+	sideCacheAt         time.Time          // last sidebar rebuild
+	sideShellRows       []shellActivityRow // hit targets for the cached sidebar, not a fresh live list
+	lastPaint           time.Time          // last chat viewport paint (streaming coalesces to streamFrame)
+	pendingPaint        bool               // a coalesced paint is waiting on its flush tick
 
 	toolGroupFooters map[int]int // absolute Collapse button row → group head
 
@@ -330,9 +334,13 @@ type Model struct {
 	shellOn      bool // shell mode is latched
 	shellRunning bool // a line is in flight (one at a time)
 	shell        *shellProc
-	shellGen     int      // bumped on exit: in-flight results from the old shell are dropped
-	shellBin     string   // resolved program (prefs override, else $SHELL, else sh)
-	shellBinPref string   // stored spelling of the "Shell binary" prefs row ($SHELL by default)
+	shellGen     int                         // bumped on exit: in-flight results from the old shell are dropped
+	shellBin     string                      // resolved program (prefs override, else $SHELL, else sh)
+	shellBinPref string                      // stored spelling of the "Shell binary" prefs row ($SHELL by default)
+	bashCommand  string                      // current Pi "!cmd"
+	bashSeq      int                         // distinguishes consecutive Pi "!cmd" runs
+	agentShells  map[string]shellActivityRow // owned Pi shell tools keyed by live tool call ID
+
 	shellHist    []string // commands run in this session, oldest→newest (shell-mode ↑↓)
 	shellHistIdx int      // -1 = live line, else index into shellHist while browsing
 }
@@ -1235,12 +1243,19 @@ func (m *Model) Refresh() {
 		m.vp.GotoBottom()
 	}
 	now := time.Now()
-	s := m.buildSidebarContent()
-	m.sideCache = s
-	m.sideCacheAt = now
-	m.sideVp.SetContent(s)
+	m.refreshSidebar(now)
 	m.lastPaint = now
 	m.pendingPaint = false
+}
+
+func (m *Model) refreshSidebar(now time.Time) {
+	if !m.ready {
+		return
+	}
+	m.sideShellRows = m.shellActivities()
+	m.sideCache = m.sidebarContent(m.sideShellRows)
+	m.sideCacheAt = now
+	m.sideVp.SetContent(m.sideCache)
 }
 
 // ToggleSide hides/shows the sidebar and reflows chat+input widths
@@ -1380,10 +1395,7 @@ func (m *Model) RefreshFollow() {
 	m.setChatContent(m.renderBlocks())
 	m.vp.GotoBottom()
 	now := time.Now()
-	s := m.buildSidebarContent()
-	m.sideCache = s
-	m.sideCacheAt = now
-	m.sideVp.SetContent(s)
+	m.refreshSidebar(now)
 	m.lastPaint = now
 	m.pendingPaint = false
 }
@@ -1414,10 +1426,7 @@ func (m *Model) refreshStreaming() tea.Cmd {
 		m.vp.GotoBottom()
 	}
 	if m.sideCache == "" || now.Sub(m.sideCacheAt) >= sideThrottle {
-		s := m.buildSidebarContent()
-		m.sideCache = s
-		m.sideCacheAt = now
-		m.sideVp.SetContent(s)
+		m.refreshSidebar(now)
 	}
 	m.lastPaint = now
 	m.pendingPaint = false
@@ -1437,10 +1446,7 @@ func (m *Model) flushStreaming() {
 	}
 	now := time.Now()
 	if m.sideCache == "" || now.Sub(m.sideCacheAt) >= sideThrottle {
-		s := m.buildSidebarContent()
-		m.sideCache = s
-		m.sideCacheAt = now
-		m.sideVp.SetContent(s)
+		m.refreshSidebar(now)
 	}
 	m.lastPaint = now
 }

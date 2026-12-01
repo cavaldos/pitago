@@ -1566,8 +1566,13 @@ func (m Model) thinkLevelAt(x, y int) (string, bool) {
 // scrolled.
 
 func (m Model) buildSidebarContent() string {
+	return m.sidebarContent(m.shellActivities())
+}
+
+func (m Model) sidebarContent(shells []shellActivityRow) string {
 	inner := m.sideInnerW()
 	var b strings.Builder
+	m.renderShellSidebar(&b, shells, inner)
 	for _, key := range m.SideOrderKeys() {
 		if !m.SideVisible(key) {
 			continue
@@ -2065,6 +2070,9 @@ func (m Model) inputChrome() (border lipgloss.Color, title, left, right string, 
 	right = m.statsLine()
 	if m.extStat != "" {
 		right = Short(m.extStat, 30) + " · " + right
+	}
+	if active := m.shellActivity(); active != "" {
+		right = active + " · " + right
 	}
 	return border, title, left, right, double
 }
@@ -3325,7 +3333,7 @@ func (m Model) teamWidgetHeightLimit() int {
 	// widget is hidden (prefs.taskWidgetOff) or has no todos.
 	fixed := lipgloss.Height(m.renderHeader()) + lipgloss.Height(m.renderInput()) + panelHeight(m.renderTaskWidget())
 	popup := m.popupH() + m.atPopupH() + m.uiPopupH() + m.inputPopupH()
-	return max(0, m.winH-fixed-popup-3)
+	return max(0, m.winH-fixed-popup-len(m.shellWidgetRows())-3)
 }
 
 // teamPanelMaxRows is the hard ceiling on the compact live panel. The /command
@@ -3380,7 +3388,7 @@ func (m Model) chatFrameGeometry(inlineUI bool, teamPanel, taskPanel, extAbove, 
 	// up rows for the task widget and the generic plugin panels — the two
 	// surfaces that are derived at paint time. lipgloss reports an empty
 	// string as one row, so measure them with panelHeight.
-	extra := panelHeight(taskPanel) + panelHeight(extAbove) + panelHeight(extBelow)
+	extra := len(m.shellWidgetRows()) + panelHeight(taskPanel) + panelHeight(extAbove) + panelHeight(extBelow)
 	return m.chatGeometryByHeight(inlineUI, panelHeight(teamPanel), extra)
 }
 
@@ -3821,6 +3829,7 @@ func (m Model) view() string {
 	teamAbove := teamPanel != "" && m.TeamWidgetPlacement != "belowEditor"
 	teamBelow := teamPanel != "" && m.TeamWidgetPlacement == "belowEditor"
 	taskPanel := m.renderTaskWidget()
+	shellPanel := m.renderShellWidget(m.shellWidgetRows())
 	// The team dashboard and the generic plugin panels share one row pool:
 	// both measure against teamWidgetHeightLimit, so without this
 	// subtraction each family would claim the full budget and the stack
@@ -3862,6 +3871,9 @@ func (m Model) view() string {
 		if teamAbove {
 			parts = append(parts, teamPanel)
 		}
+		if shellPanel != "" {
+			parts = append(parts, shellPanel)
+		}
 		if taskPanel != "" {
 			parts = append(parts, taskPanel)
 		}
@@ -3897,6 +3909,9 @@ func (m Model) view() string {
 		bodyParts := []string{chatView()}
 		if teamAbove {
 			bodyParts = append(bodyParts, teamPanel)
+		}
+		if shellPanel != "" {
+			bodyParts = append(bodyParts, shellPanel)
 		}
 		if taskPanel != "" {
 			bodyParts = append(bodyParts, taskPanel)

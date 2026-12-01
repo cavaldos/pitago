@@ -20,6 +20,9 @@ func (m Model) sideClickableAt(x, y int) bool {
 	if _, ok := m.thinkLevelAt(x, y); ok {
 		return true
 	}
+	if _, ok := m.shellRowAt(x, y); ok {
+		return true
+	}
 	return m.pluginToggleAt(x, y) || m.sideFoldAt(x, y) != "" ||
 		m.subagentsMoreAt(x, y) || m.subagentRowAt(x, y) != ""
 }

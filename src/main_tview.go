@@ -2,13 +2,16 @@ package main
 
 import (
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 
 	"github.com/charmbracelet/lipgloss"
 
 	"pitago/src/app"
 	"pitago/src/components/clipboard"
 	"pitago/src/pirpc"
+	"pitago/src/tui/ev"
 	"pitago/src/tui/keys"
 	"pitago/src/tui/tviewrt"
 )
@@ -34,6 +37,26 @@ func runTview(m app.Model, pi *pirpc.Client) error {
 	// goroutine, before Show — never interleaved with tcell's own output.
 	defer clipboard.SetOsc52Writer(rt.Raw())()
 	app.WireClient(pi)
+	// Terminal hangup and termination must take the same cleanup path as
+	// menu Quit, /quit and keyboard Quit.
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer signal.Stop(signals)
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		select {
+		case <-signals:
+			rt.Send(ev.QuitMsg{})
+		case <-done:
+		}
+	}()
+	defer func() {
+		// Reconnect may have replaced the Pi client since runTview began.
+		if current, ok := rt.Model().(interface{ Shutdown() }); ok {
+			current.Shutdown()
+		}
+	}()
 	_, err := rt.Run()
 	return err
 }

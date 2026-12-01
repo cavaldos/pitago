@@ -2,18 +2,49 @@
 
 package app
 
-import "os/exec"
+import (
+	"fmt"
+	"os/exec"
+	"unsafe"
 
-// Windows has no process groups to signal the way unix does: the shell is
-// killed on its own, and an interrupt is not available.
-func shellSetGroup(*exec.Cmd) {}
+	"golang.org/x/sys/windows"
+)
 
-func shellSignalGroup(cmd *exec.Cmd, interrupt bool) {
-	if interrupt || cmd == nil || cmd.Process == nil {
-		return
+// A kill-on-close job owns the Windows shell and its children, including
+// commands that no longer have the shell as their immediate parent.
+func shellStart(cmd *exec.Cmd) (func(), error) {
+	job, err := windows.CreateJobObject(nil, nil)
+	if err != nil {
+		return nil, err
 	}
-	_ = cmd.Process.Kill()
+	closeJob := func() { _ = windows.CloseHandle(job) }
+	var limits windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+	limits.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+	if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation,
+		uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits))); err != nil {
+		closeJob()
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		closeJob()
+		return nil, err
+	}
+	var assignErr error
+	if err := cmd.Process.WithHandle(func(handle uintptr) {
+		assignErr = windows.AssignProcessToJobObject(job, windows.Handle(handle))
+	}); err != nil {
+		assignErr = err
+	}
+	if assignErr != nil {
+		closeJob()
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		return nil, fmt.Errorf("track shell process tree: %w", assignErr)
+	}
+	return closeJob, nil
 }
+
+func shellInterrupt(*exec.Cmd) {}
 
 // shellCanInterrupt reports whether Ctrl+C can stop a running shell line.
 const shellCanInterrupt = false

@@ -3,6 +3,8 @@ package pirpc
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +17,26 @@ func needPi(t *testing.T) {
 	}
 	if _, err := exec.LookPath("pi"); err != nil {
 		t.Skip("pi not in PATH (set PI_BIN to run RPC tests)")
+	}
+}
+
+func TestCloseLetsPiCleanUpOnEOF(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("test uses a POSIX sh stub")
+	}
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "fake-pi")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nwhile IFS= read -r line; do :; done\necho clean > stopped\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Spawn(Options{Bin: bin, Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	c.Close()
+	if got, err := os.ReadFile(filepath.Join(dir, "stopped")); err != nil || string(got) != "clean\n" {
+		t.Fatalf("Pi did not finish its EOF cleanup: %q, %v", got, err)
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -577,14 +578,38 @@ func (c *Client) Fire(cmd Command) error {
 	return err
 }
 
-// Close kills the pi process. The waiter suppresses pi_exited for an
-// intentional close, so reconnects never report a fake crash. The event
-// pump is stopped too, so a torn-down client stops feeding the UI.
+// Close lets Pi shut down its detached shell children before force-killing
+// an unresponsive RPC process. Intentional closes suppress pi_exited.
 func (c *Client) Close() {
-	c.closed.Store(true)
+	if c.closed.Swap(true) {
+		return
+	}
 	c.stopEventPump()
-	if c.cmd.Process != nil {
+	if c.stdin != nil {
+		_ = c.stdin.Close() // RPC stdin EOF requests a graceful shutdown
+	}
+	if c.cmd == nil || c.cmd.Process == nil {
+		return
+	}
+	const grace = 500 * time.Millisecond
+	select {
+	case <-c.done:
+		return
+	case <-time.After(grace):
+	}
+	// Recent Pi versions kill tracked detached children on SIGTERM even
+	// if shutdown is blocked in an extension. EOF is the portable path.
+	_ = c.cmd.Process.Signal(syscall.SIGTERM)
+	select {
+	case <-c.done:
+		return
+	case <-time.After(grace):
 		_ = c.cmd.Process.Kill()
+	}
+	// Let the waiter reap the forced exit before the host tears down.
+	select {
+	case <-c.done:
+	case <-time.After(grace):
 	}
 }
 
