@@ -28,6 +28,7 @@ log = open(os.environ["FAKE_PI_LOG"], "a", buffering=1)
 queued = [q for q in os.environ.get("FAKE_PI_QUEUE", "").split(",") if q]
 unsend = os.environ.get("FAKE_PI_UNSEND", "")
 unsent = False
+clear_reply = None
 for line in sys.stdin:
     line = line.strip()
     if not line:
@@ -49,6 +50,13 @@ for line in sys.stdin:
         resp["success"], resp["error"] = False, "prompt refused by pi"
     if typ == "clear_queue":
         resp["data"] = {"steering": queued[:1], "followUp": queued[1:]}
+        if os.environ.get("FAKE_PI_DEFER_CLEAR_REPLY"):
+            clear_reply = resp
+            continue
+    if typ == "abort" and os.environ.get("FAKE_PI_DEFER_CLEAR_REPLY"):
+        assert clear_reply is not None, "clear_queue must be sent first"
+        print(json.dumps(clear_reply), flush=True)
+        clear_reply = None
     if typ == "new_session" and os.environ.get("FAKE_PI_VETO"):
         resp["data"] = {"cancelled": True}
     if typ == "get_state":
@@ -155,30 +163,32 @@ func TestSteerFailureIsNotResentAsPrompt(t *testing.T) {
 // Esc while streaming must give the queued steer/follow-up text back to the
 // editor (pi: restoreQueuedMessagesToEditor) instead of dropping it.
 func TestEscAbortRestoresQueuedText(t *testing.T) {
-	pi, _ := spawnFakePi(t, map[string]string{"FAKE_PI_QUEUE": "queued steer,queued follow-up"})
+	pi, _ := spawnFakePi(t, map[string]string{
+		"FAKE_PI_QUEUE": "queued steer,queued follow-up", "FAKE_PI_DEFER_CLEAR_REPLY": "1",
+	})
 	m := New(pi, t.TempDir())
 	m.thinking = true
+	m.pet.status = petWriting
 	m.ta.SetValue("typed after the steer")
 
-	um, _ := m.Update(tea.KeyMsg{Type: tea.KeyEsc}) // arms
-	m = um.(Model)
-	if !m.escArmed() {
-		t.Fatal("first Esc must arm")
-	}
 	um, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEsc})
 	m = um.(Model)
-	if cmd == nil {
-		t.Fatal("second Esc must run the clear_queue + abort")
+	if cmd == nil || m.inputStatus() != cancellingTurn {
+		t.Fatal("first Esc must initiate cancellation and replace the writing label")
 	}
-	abort, ok := cmd().(escAbortMsg)
-	if !ok {
-		t.Fatal("Esc cancel must report escAbortMsg (queue + abort in one round trip)")
+	if _, duplicate := m.Update(tea.KeyMsg{Type: tea.KeyEsc}); duplicate != nil {
+		t.Fatal("additional Esc must not send a duplicate abort")
 	}
-	if abort.err != nil {
-		t.Fatalf("abort: %v", abort.err)
+	abort, ok := runProbeCmd(cmd, 3*time.Second).(escAbortMsg)
+	if !ok || abort.err != nil {
+		t.Fatalf("abort must reach Pi before it replies to clear_queue: %+v", abort)
 	}
+	m.Dialogs = []*Dialog{{Kind: "test"}}
 	um, _ = m.Update(abort)
 	m = um.(Model)
+	if m.turnBusy() || m.Status != "ready" {
+		t.Fatal("successful abort must clear busy state even without agent_settled")
+	}
 	want := "queued steer\n\nqueued follow-up\n\ntyped after the steer"
 	if got := m.ta.Value(); got != want {
 		t.Errorf("editor after Esc = %q, want %q", got, want)
@@ -192,8 +202,7 @@ func TestEscAbortEmptyQueueKeepsEditor(t *testing.T) {
 	m := New(pi, t.TempDir())
 	m.thinking = true
 	m.ta.SetValue("keep me")
-	um, _ := m.Update(tea.KeyMsg{Type: tea.KeyEsc})
-	um, cmd := um.(Model).Update(tea.KeyMsg{Type: tea.KeyEsc})
+	um, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEsc})
 	abort := cmd().(escAbortMsg)
 	if len(abort.restored) != 0 {
 		t.Fatalf("no queued messages expected, got %v", abort.restored)
@@ -220,23 +229,5 @@ func TestModelSwitchRefreshesThinkingLevel(t *testing.T) {
 	um, _ = m.Update(stateRefreshMsg{state: st})
 	if got := um.(Model).thinkLvl; got != "off" {
 		t.Errorf("thinkLvl = %q, want the level pi reported after the switch", got)
-	}
-}
-
-// Guard against a regression: the double-Esc window is still the pitago UX
-// (one Esc never aborts).
-func TestSingleEscDoesNotAbort(t *testing.T) {
-	m := New(nil, t.TempDir())
-	m.thinking = true
-	um, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEsc})
-	m = um.(Model)
-	if m.thinking != true {
-		t.Error("a single Esc must not end the turn")
-	}
-	if cmd == nil {
-		t.Fatal("a single Esc must return the disarm tick")
-	}
-	if m.escArmed() && time.Since(m.escArm) > quitArmWindow {
-		t.Error("arm window must be the quit window")
 	}
 }

@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	"pitago/src/pirpc"
 )
@@ -30,5 +31,52 @@ func TestAgentEndKeepsRunning(t *testing.T) {
 	m3 := um.(Model)
 	if m3.thinking || m3.Status != "ready" {
 		t.Fatalf("settled should reset, thinking=%v status=%q", m3.thinking, m3.Status)
+	}
+}
+
+func TestAgentEndRecoversWhenSettleEventIsMissing(t *testing.T) {
+	pi, _ := spawnFakePi(t, nil)
+	m := New(pi, t.TempDir())
+	m = feed(t, m, piEventMsg{pirpc.Event{Type: "agent_start"}})
+	m.pet.status = petWriting
+	m.Todos = []TodoItem{{ID: "todo", Status: TodoInProgress}}
+	m.task.activeID = "todo"
+	m.blocks = []Block{{Kind: "tool", ToolName: "bash", ToolStatus: "running"}}
+	m.Dialogs = []*Dialog{{Kind: "test"}}
+
+	updated, timer := m.Update(piEventMsg{pirpc.Event{Type: "agent_end"}})
+	m = updated.(Model)
+	if timer == nil || !m.thinking {
+		t.Fatal("agent_end must leave the turn busy and schedule a state check")
+	}
+	tick := runProbeCmd(timer, 3*time.Second)
+	updated, probe := m.Update(tick)
+	if probe == nil {
+		t.Fatal("the state check must run even with a dialog open")
+	}
+	m = updated.(Model)
+	result := probe().(stateRefreshMsg)
+	if result.err != nil {
+		t.Fatal(result.err)
+	}
+	busy := result
+	busy.state.IsStreaming = true
+	updated, retry := m.Update(busy)
+	if !updated.(Model).thinking || retry == nil {
+		t.Fatal("a streaming round must stay busy and be checked again")
+	}
+	newer := feed(t, m, piEventMsg{pirpc.Event{Type: "agent_start"}})
+	if next := feed(t, newer, result); !next.thinking {
+		t.Fatal("a stale idle reply must not end a newer run")
+	}
+	m = feed(t, m, result)
+	if m.turnBusy() || m.Status != "ready" || m.pet.inTurn {
+		t.Fatal("idle Pi must clear writing and stale tool status without agent_settled")
+	}
+	if m.Todos[0].Status != TodoInProgress {
+		t.Fatal("settling the agent must not change task progress")
+	}
+	if _, cmd := m.Update(tick); cmd != nil {
+		t.Fatal("once settled, an outstanding timer must not poll Pi")
 	}
 }

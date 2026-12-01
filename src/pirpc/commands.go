@@ -86,10 +86,11 @@ func IsAgentBusy(err error) bool { return errors.Is(err, ErrAgentBusy) }
 // piBusyMarker is pi's own wording for the busy refusal (see ErrAgentBusy).
 const piBusyMarker = "Agent is already processing"
 
-// commandError maps a success:false response onto a typed error where pi's
-// text identifies the cause, so callers can branch (IsAgentBusy) instead of
-// matching strings.
+// commandError translates refusals into errors, typed when pi's text identifies the cause.
 func commandError(resp Response) error {
+	if resp.Success {
+		return nil
+	}
 	if strings.Contains(resp.Error, piBusyMarker) {
 		return &AgentBusyError{Command: resp.Command, Message: resp.Error}
 	}

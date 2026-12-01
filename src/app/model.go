@@ -281,8 +281,7 @@ type Model struct {
 	expandTools         bool               // Ctrl+G: expand every tool block (write/read/diff previews), pi-style
 	quitArm             time.Time          // first Ctrl+C timestamp (second press within window quits)
 	quitGen             int                // arm generation (stale disarm ticks ignored)
-	escArm              time.Time          // first Esc timestamp while running (second press within window cancels)
-	escGen              int                // arm generation (stale disarm ticks ignored)
+	turnGen             uint64             // rejects idle snapshots from an earlier run
 	plugAction          string             // pending plugin op awaiting second confirm (auth gate)
 	plugSpec            string             // pending plugin spec (cleared on confirm/cancel/timeout)
 	plugAt              time.Time          // first press timestamp for the pending plugin op
@@ -316,7 +315,7 @@ type Model struct {
 
 	toolGroupFooters map[int]int // absolute Collapse button row → group head
 
-	// unsend is the prompt a double-Esc cancel can still take back (nil =
+	// unsend is the prompt Esc can still take back (nil =
 	// none). It is replaced, never mutated: Model copies share the pointer.
 	unsend *pendingUnsend
 
@@ -347,10 +346,6 @@ type Model struct {
 
 // quitArmWindow is the double-press window for Ctrl+C quit.
 const quitArmWindow = 3 * time.Second
-
-// escArmWindow is the double-press window for Esc cancel (Ctrl+C parity:
-// one press arms, second press within the window aborts the running turn).
-const escArmWindow = 3 * time.Second
 
 // streamFrame caps streaming repaints (~30fps): text/thinking deltas mutate
 // blocks on every event but SetContent runs at most once per frame, with a
@@ -396,8 +391,16 @@ type statsMsg struct {
 }
 
 type stateRefreshMsg struct {
-	state pirpc.State
-	err   error
+	state   pirpc.State
+	err     error
+	turnGen uint64
+	poll    bool // a fallback probe after agent_end; keep checking until settled
+}
+
+type turnPollMsg struct{ gen uint64 }
+
+func pollTurnEnd(gen uint64) tea.Cmd {
+	return tea.Tick(time.Second, func(time.Time) tea.Msg { return turnPollMsg{gen} })
 }
 
 type wsTickMsg struct{}
@@ -419,12 +422,9 @@ type sentAckMsg struct {
 	tray   []imgAttach // chips consumed by the send, returned on refusal
 }
 
-// escAbortMsg reports the double-Esc cancel: cleared steer/follow-up text
-// (pi parity — an abort restores the queue into the editor) plus the abort
-// error, since the queue restore and the abort are one RPC round trip.
-// unsent is set when the cancelled prompt was also taken back (see
-// pendingUnsend); unsendErr says why taking it back failed.
+// escAbortMsg carries the cleared queue and, if available, the taken-back prompt.
 type escAbortMsg struct {
+	turnGen   uint64
 	restored  []string
 	err       error
 	unsent    *pendingUnsend
@@ -432,7 +432,7 @@ type escAbortMsg struct {
 }
 
 // pendingUnsend is the plain prompt pitago just started. Until the model
-// shows any output for it, the double-Esc cancel also takes it back
+// shows any output for it, Esc also takes it back
 // (Claude Code parity): pi drops it from the session, its blocks leave the
 // transcript and the text and image chips return to the input, as if it
 // was never sent.
@@ -445,8 +445,6 @@ type pendingUnsend struct {
 }
 
 type quitDisarmMsg struct{ gen int } // quit-arm window elapsed
-
-type escDisarmMsg struct{ gen int } // esc-arm window elapsed
 
 type SessionResetMsg struct{ Err error }
 
@@ -829,8 +827,10 @@ func (m *Model) forwardExtensionCommandNamed(text, name string) tea.Cmd {
 // downgraded to a plain prompt); a plain prompt self-heals when pi turns out
 // to be streaming anyway — see the AgentBusyError branch below.
 func (m *Model) sendCmd(steer bool, text string, images []pirpc.ImageContent) tea.Cmd {
+	if !steer {
+		m.turnGen++
+	}
 	m.thinking = true
-	m.escArm = time.Time{} // fresh turn drops a stale cancel arm
 	m.Status = "pi is running…"
 	m.RefreshFollow()
 	return func() tea.Msg {
@@ -868,7 +868,6 @@ func (m *Model) sendCmd(steer bool, text string, images []pirpc.ImageContent) te
 // not lost: it waits in pi's queue and the sidebar shows it there.
 func (m *Model) sendFollowUpCmd(text string, images []pirpc.ImageContent) tea.Cmd {
 	m.thinking = true
-	m.escArm = time.Time{}
 	m.Status = "queued as follow-up…"
 	m.RefreshFollow()
 	return func() tea.Msg {
@@ -997,11 +996,8 @@ func (m *Model) unsendable() *pendingUnsend {
 	return u
 }
 
-// takeBack applies a taken-back prompt: its blocks leave the transcript and
-// its text (above any cleared queue text and whatever the user typed since)
-// and image chips return to the input.
+// takeBack restores the prompt's text and image chips above the queued draft.
 func (m *Model) takeBack(u *pendingUnsend, queued []string) {
-	m.dropBlocksFrom(u.from)
 	m.restoreQueuedToEditor(append([]string{u.text}, queued...))
 	if len(u.tray) > 0 {
 		m.imgAtts = append(append([]imgAttach(nil), u.tray...), m.imgAtts...)
@@ -1103,15 +1099,17 @@ func (m *Model) queryStats() tea.Cmd {
 }
 
 func (m Model) fetchStateOnce() tea.Cmd {
+	return m.fetchState(pirpc.GetStateTimeout, false)
+}
+
+func (m Model) fetchState(timeout time.Duration, poll bool) tea.Cmd {
 	return func() tea.Msg {
-		st, err := m.Pi.GetState()
-		return stateRefreshMsg{state: st, err: err}
+		st, err := m.Pi.GetStateWithin(timeout)
+		return stateRefreshMsg{state: st, err: err, turnGen: m.turnGen, poll: poll}
 	}
 }
 
-// ReconcileTurnCmd re-checks get_state after a dialog closes mid-turn: a
-// settle swallowed behind the dialog would otherwise stick the pet on
-// Working... forever. Quiet (nil) when idle or disconnected.
+// ReconcileTurnCmd re-checks get_state after a dialog closes mid-turn.
 func (m Model) ReconcileTurnCmd() tea.Cmd {
 	if !m.thinking || m.Pi == nil {
 		return nil

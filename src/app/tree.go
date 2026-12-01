@@ -690,7 +690,6 @@ func (m Model) handleTreeNav(msg treeNavMsg) (tea.Model, tea.Cmd) {
 // session.abort(); navigateTree then answers cancelled and the tree reopens.
 func (m *Model) abortBranchSummaryCmd() tea.Cmd {
 	m.summaryAborted = true
-	m.escArm = time.Time{}
 	m.Status = "cancelling branch summary…"
 	m.Refresh()
 	pi := m.Pi

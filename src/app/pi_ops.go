@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-	"time"
 
 	tea "pitago/src/tui/ev"
 
@@ -230,7 +229,7 @@ func (m *Model) abortBashCmd() tea.Cmd {
 //
 // pi REPLACES the editor's Esc handler for the duration of a compaction
 // (interactive-mode.js:2883-2887), so this is the highest-precedence Esc in
-// the editor — above bash, auto-retry and the double-press turn cancel.
+// the editor — above bash, auto-retry and turn cancel.
 //
 // There is no compaction-only RPC: pi's generic `abort` is the door
 // (rpc-mode.js:327-329 → session.abort(), dist/core/agent-session.js:1841-1852),
@@ -244,7 +243,6 @@ func (m *Model) abortBashCmd() tea.Cmd {
 // compaction and never pulls queued steer/follow-up back into the editor,
 // unlike the turn cancel below.
 func (m *Model) abortCompactionCmd() tea.Cmd {
-	m.escArm = time.Time{} // no double-press arm during a compaction
 	m.Status = "cancelling compaction…"
 	m.Refresh()
 	return func() tea.Msg {

@@ -2032,17 +2032,8 @@ func (m Model) inputChrome() (border lipgloss.Color, title, left, right string, 
 		// turn uses.
 		border = cGreen
 		title = spinFrame(m.pet.tick) + " " + compactionLabel(m.compactReason) + agentTag
-		// pi keeps the editor active during a compaction and QUEUES what is
-		// typed; pitago has no queue for that, so the running-turn hints are
-		// kept when a turn is live and the idle hints are left untouched
-		// otherwise — no promise the UI cannot keep. One Esc press cancels
-		// the compaction (abortCompactionCmd), as the hint says.
 		if m.thinking {
-			if m.escArmed() {
-				left = "press Esc again to cancel"
-			} else {
-				left = "↵ steer · ⌥↵ follow-up · Esc×2 cancel"
-			}
+			left = "↵ steer · ⌥↵ follow-up · Esc cancel"
 		}
 	} else if m.thinking {
 		if plan {
@@ -2053,11 +2044,7 @@ func (m Model) inputChrome() (border lipgloss.Color, title, left, right string, 
 			border = cGreen
 			title = spinFrame(m.pet.tick) + " " + m.inputStatus() + agentTag
 		}
-		if m.escArmed() {
-			left = "press Esc again to cancel"
-		} else {
-			left = "↵ steer · ⌥↵ follow-up · Esc×2 cancel"
-		}
+		left = "↵ steer · ⌥↵ follow-up · Esc cancel"
 	} else if plan {
 		border = cPlan
 		double = true
@@ -2125,6 +2112,9 @@ func spinFrame(tick int) string {
 // label ("Working... 7s" / "Thinking... 3s" / "Writing... 2s") while busy,
 // falling back to m.Status before the first stream event anchors the pet.
 func (m Model) inputStatus() string {
+	if m.Status == cancellingTurn {
+		return m.Status
+	}
 	if m.pet.status.Busy() {
 		return m.petLabel()
 	}
@@ -2167,12 +2157,6 @@ func compactionLabel(reason string) string {
 // quitArmWindow, so a second one quits.
 func (m Model) quitArmed() bool {
 	return !m.quitArm.IsZero() && time.Since(m.quitArm) < quitArmWindow
-}
-
-// escArmed reports a live cancel arm: one Esc landed within escArmWindow
-// while running, so a second one aborts the turn.
-func (m Model) escArmed() bool {
-	return !m.escArm.IsZero() && time.Since(m.escArm) < escArmWindow
 }
 
 // syncSideH reserves one sidebar line for the quit-arm footer while armed.

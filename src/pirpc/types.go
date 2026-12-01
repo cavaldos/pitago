@@ -193,14 +193,15 @@ type State struct {
 	// IsCompacting is pi's own compaction latch in get_state
 	// (dist/modes/rpc/rpc-types.d.ts:152). pitago reconciles its status line
 	// from it so a compaction_end that never arrives cannot wedge it.
-	IsCompacting   bool   `json:"isCompacting"`
-	SteeringMode   string `json:"steeringMode"`
-	FollowUpMode   string `json:"followUpMode"`
-	AutoCompaction bool   `json:"autoCompactionEnabled"`
-	SessionFile    string `json:"sessionFile"`
-	SessionID      string `json:"sessionId"`
-	SessionName    string `json:"sessionName"`
-	MessageCount   int    `json:"messageCount"`
+	IsCompacting        bool   `json:"isCompacting"`
+	SteeringMode        string `json:"steeringMode"`
+	FollowUpMode        string `json:"followUpMode"`
+	AutoCompaction      bool   `json:"autoCompactionEnabled"`
+	SessionFile         string `json:"sessionFile"`
+	SessionID           string `json:"sessionId"`
+	SessionName         string `json:"sessionName"`
+	MessageCount        int    `json:"messageCount"`
+	PendingMessageCount int    `json:"pendingMessageCount"`
 }
 
 // ModelCost is the per-1M pricing pi reports on each model.

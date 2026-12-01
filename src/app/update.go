@@ -167,22 +167,15 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				(km.Runes[0] == 'm' || km.Runes[0] == 'M') {
 				return m, m.ToggleMouse("")
 			}
-			nm, cmd := m.updateDialog(km)
-			if km.Type == tea.KeyEsc {
-				if um, ok := nm.(Model); ok {
-					um.escArm = time.Time{} // Esc closed a dialog: reset cancel arm
-					return um, cmd
-				}
-			}
-			return nm, cmd
+			return m.updateDialog(km)
 		}
 		// A dialog captures keys and mouse, but pi keeps working behind it:
 		// its events stay live (status/notify/pet/turn/todos) — except a
 		// second dialog request, which is queued (FIFO) instead of stacked
 		// and is promoted as soon as the stack empties. Other async
 		// results stay swallowed — except paste
-		// (Ctrl+V into the /login key field must land), the quit/esc
-		// disarms (an arm must always expire, even behind a dialog), the
+		// (Ctrl+V into the /login key field must land), the quit
+		// disarm, turn reconciliation/cancel replies, the
 		// pet clock (elapsed/face animation is UI-only and must not
 		// freeze), the copyHint retirement (a copy confirmation raised by
 		// a dialog's own keypress must be able to expire behind that same
@@ -215,8 +208,8 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if !tm.Live {
 				return m, nil
 			}
-		case tea.WindowSizeMsg, pasteDoneMsg, orcaTermDoneMsg, quitDisarmMsg, escDisarmMsg,
-			clearCopyHintMsg,
+		case tea.WindowSizeMsg, pasteDoneMsg, orcaTermDoneMsg, quitDisarmMsg,
+			clearCopyHintMsg, turnPollMsg, stateRefreshMsg, escAbortMsg,
 			petTickMsg, petFlashMsg, streamFlushMsg,
 			// A shell line that finished while a dialog opened: its output
 			// is already on its way to the transcript, so swallowing it
@@ -439,8 +432,14 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case turnPollMsg:
+		if m.followRemote || m.Pi == nil || !m.thinking || msg.gen != m.turnGen {
+			return m, nil
+		}
+		return m, m.fetchState(2*time.Second, true)
+
 	case stateRefreshMsg:
-		if m.followRemote {
+		if m.followRemote || (msg.poll && (msg.turnGen != m.turnGen || !m.thinking)) {
 			return m, nil
 		}
 		var levelsCmd tea.Cmd // refetched below only if model/level moved
@@ -475,19 +474,19 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.refreshPiTasks()
 				m.refreshSubagents(true)
 			}
-			if !msg.state.IsStreaming && m.thinking && !m.taskActive() && !m.hasInProgressTask() && !m.hasRunningTool() {
-				// A settle swallowed behind an open dialog: the turn really
-				// ended. (A just-sent prompt self-heals: agent_start
-				// re-anchors the pet and flips the status back.) Only reset
-				// when no tool/task is still running: pi can report not
-				// streaming between tool rounds, and resetting then would
-				// make a live turn look idle (and Esc stop working).
-				m.thinking = false
-				m.Status = "ready"
+			if msg.turnGen == m.turnGen && m.thinking &&
+				!msg.state.IsStreaming && !msg.state.IsCompacting && !m.retrying &&
+				msg.state.PendingMessageCount == 0 && (msg.poll || !m.hasRunningTool()) {
+				// At a round boundary, Pi's state is authoritative. Leftover
+				// todo items and tool blocks are not evidence of a live turn.
+				cmd := m.settleTurn()
 				m.Refresh()
-				return m, tea.Batch(m.petSettled(), levelsCmd)
+				return m, tea.Batch(cmd, levelsCmd)
 			}
 			m.Refresh()
+		}
+		if msg.poll {
+			return m, tea.Batch(levelsCmd, pollTurnEnd(m.turnGen))
 		}
 		return m, levelsCmd
 
@@ -551,26 +550,33 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// has typed now; only the abort itself is reported. A taken-back
 		// prompt goes back too, on top, and leaves the transcript.
 		if msg.unsent != nil {
+			if m.turnGen == msg.turnGen {
+				m.dropBlocksFrom(msg.unsent.from)
+				m.unsend = nil
+			}
 			m.takeBack(msg.unsent, msg.restored)
-			m.unsend = nil
 		} else if len(msg.restored) > 0 {
 			m.restoreQueuedToEditor(msg.restored)
 		}
 		if msg.unsendErr != nil {
 			m.AddBlock(Block{Kind: "notice", Text: "could not take the message back: " + msg.unsendErr.Error(), Err: true})
 		}
+		var cmd tea.Cmd
 		if msg.err != nil {
 			m.AddBlock(Block{Kind: "notice", Text: msg.err.Error(), Err: true})
-			m.thinking = false
-			m.Status = "ready"
-		} else if !m.thinking {
-			// An abort that did not correspond to a live streaming turn
-			// (e.g. a stale running tool/task) has nothing left to settle,
-			// so drop the "cancelling…" label instead of leaving it stuck.
-			m.Status = "ready"
+			if m.turnGen == msg.turnGen && m.Status == cancellingTurn {
+				m.Status = "ready"
+				if m.thinking {
+					m.Status = "pi is running…"
+				}
+			}
+		} else if m.turnGen == msg.turnGen && m.Status == cancellingTurn {
+			// Pi acknowledges abort only once idle; don't depend on a
+			// separate agent_settled arriving after the acknowledgement.
+			cmd = m.settleTurn()
 		}
 		m.Refresh()
-		return m, nil
+		return m, cmd
 
 	case extensionCmdAckMsg:
 		// A synchronous extension command may own a visible lifecycle
@@ -651,15 +657,6 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.Refresh()
 		}
 		return m, nil
-	case escDisarmMsg:
-		if msg.gen == m.escGen {
-			m.escArm = time.Time{}
-			if m.turnBusy() {
-				m.Status = "pi is running…"
-				m.Refresh()
-			}
-		}
-		return m, nil
 	case petTickMsg:
 		// One timer drives the pet animation, the task spinner and the
 		// elapsed counter. It keeps running while the pet is busy/flashing,
@@ -731,7 +728,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.curAsst, m.curThink = -1, -1
 		m.asstDelta, m.thinkDelta = false, false
 		m.thinking = false
-		m.escArm = time.Time{} // new session drops a stale cancel arm
+		m.turnGen++
 		m.pet = petState{}
 		m.Status = "ready"
 		m.planOn = false // new session: plan latch is live-only
@@ -1689,24 +1686,15 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		if m.atOpen && m.handleAtKey(msg) {
-			if msg.Type == tea.KeyEsc {
-				m.escArm = time.Time{} // Esc closed a popup: reset cancel arm
-			}
 			return m, nil
 		}
 		if m.cmdOpen && m.handleCmdKey(msg) {
-			if msg.Type == tea.KeyEsc {
-				m.escArm = time.Time{} // Esc closed a popup: reset cancel arm
-			}
 			return m, nil
 		}
 		// trayFocus: nav keys stay in the tray, everything else exits it
 		// and processes normally (typing lands in the input, Enter sends).
 		if m.trayFocus {
 			if cmd, done := m.handleTrayKey(msg); done {
-				if msg.Type == tea.KeyEsc {
-					m.escArm = time.Time{} // Esc left the tray: reset cancel arm
-				}
 				return m, cmd
 			}
 			m.exitTray()
@@ -1860,7 +1848,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		case tea.KeyEsc:
 			// Shell mode owns Esc while it is on: leave the local shell
-			// (killing the process) instead of arming a turn cancel. No
+			// (killing the process) instead of cancelling a Pi turn. No
 			// turn can be running from a shell line, so nothing else in
 			// this switch applies.
 			if m.shellOn {
@@ -1871,15 +1859,12 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// recalled message, it never aborts the turn.
 			if m.histBrowsing() {
 				m.clearHistInput()
-				m.escArm = time.Time{}
 				return m, nil
 			}
 			// A compaction owns the whole Esc gesture: pi REPLACES the
 			// editor's Esc handler with session.abortCompaction() at
 			// compaction_start (interactive-mode.js:2883-2887) and restores it
-			// at compaction_end, so it outranks bash, auto-retry and the
-			// double-press turn cancel below. One press, no arm — pi does not
-			// arm here either.
+			// at compaction_end, so it outranks bash, auto-retry and turn cancel.
 			if m.compacting {
 				return m, m.abortCompactionCmd()
 			}
@@ -1891,7 +1876,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// A running !cmd is cancelled with one Esc (pi: onEscape →
 			// isBashRunning → session.abortBash(),
 			// interactive-mode.js:2336-2338). No turn is streaming then,
-			// so this never races the double-Esc turn cancel below.
+			// so this never races the turn cancel below.
 			if m.bashRunning {
 				return m, m.abortBashCmd()
 			}
@@ -1901,51 +1886,12 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, m.abortRetryCmd()
 			}
 			if m.turnBusy() {
-				// Double-press within 3s to cancel (Ctrl+C parity):
-				// a stray Esc only arms + auto-disarms. turnBusy also covers
-				// a running tool/task whose m.thinking drifted out of sync, so
-				// Esc reaches it instead of being treated as an idle keypress.
-				// A turn already cancelling is cancelled again on the next
-				// press instead of re-arming, so repeated Esc keeps pushing
-				// the abort through instead of starting a new 3s window.
-				if m.escArmed() || m.Status == "cancelling…" {
-					m.escArm = time.Time{}
-					m.Status = "cancelling…"
-					m.Refresh()
-					un := m.unsendable()
-					return m, func() tea.Msg {
-						// Pi parity: an abort first pulls every queued
-						// steer/follow-up back into the editor
-						// (restoreQueuedMessagesToEditor) — the text the
-						// user already sent must survive the cancel.
-						if m.Pi == nil {
-							return escAbortMsg{err: fmt.Errorf("pi is not connected")}
-						}
-						steer, follow, _ := m.Pi.ClearQueue()
-						restored := append(steer, follow...)
-						_, err := m.Pi.Abort()
-						msg := escAbortMsg{restored: restored, err: err}
-						if err != nil || un == nil {
-							return msg
-						}
-						// The model had not answered: take the prompt back
-						// too, so it is as if it was never sent. pi keeps
-						// it if the answer started in the meantime.
-						ok, uerr := m.Pi.Unsend(un.at)
-						switch {
-						case ok:
-							msg.unsent = un
-						case uerr != nil && !errors.Is(uerr, pirpc.ErrUnsendUnavailable):
-							msg.unsendErr = uerr
-						}
-						return msg
-					}
+				if m.Status == cancellingTurn {
+					return m, nil
 				}
-				m.escArm = time.Now()
-				m.escGen++
-				m.Status = "press Esc again to cancel…"
+				m.Status = cancellingTurn
 				m.Refresh()
-				return m, escDisarmCmd(m.escGen)
+				return m, m.abortTurnCmd()
 			}
 			// Idle with an empty editor: pi's double-Esc opens /tree.
 			if nm, cmd, ok := m.doubleEscape(); ok {
@@ -2032,11 +1978,43 @@ func quitDisarmCmd(gen int) tea.Cmd {
 	})
 }
 
-// escDisarmCmd expires the Esc cancel arm after the window (Ctrl+C parity).
-func escDisarmCmd(gen int) tea.Cmd {
-	return tea.Tick(escArmWindow, func(time.Time) tea.Msg {
-		return escDisarmMsg{gen: gen}
-	})
+const cancellingTurn = "cancelling…"
+
+func (m Model) abortTurnCmd() tea.Cmd {
+	un := m.unsendable()
+	return func() tea.Msg {
+		msg := escAbortMsg{turnGen: m.turnGen}
+		if m.Pi == nil {
+			msg.err = fmt.Errorf("pi is not connected")
+			return msg
+		}
+		msg.restored, msg.err = m.Pi.AbortTurn()
+		if msg.err == nil && un != nil {
+			// Pi keeps the prompt if an answer started in the meantime.
+			ok, err := m.Pi.Unsend(un.at)
+			if ok {
+				msg.unsent = un
+			} else if err != nil && !errors.Is(err, pirpc.ErrUnsendUnavailable) {
+				msg.unsendErr = err
+			}
+		}
+		return msg
+	}
+}
+
+func (m *Model) settleTurn() tea.Cmd {
+	m.thinking = false
+	m.unsend = nil
+	m.Status = "ready"
+	if !m.followRemote {
+		m.agentShells = nil
+	}
+	for i := range m.blocks {
+		if m.blocks[i].ToolStatus == "running" {
+			m.blocks[i].ToolStatus = "error"
+		}
+	}
+	return m.petSettled()
 }
 
 // stampTurnFoot records the opencode-style footer on the reply that closed
@@ -2091,7 +2069,7 @@ func (m Model) applyEvent(ev pirpc.Event) (tea.Model, tea.Cmd) {
 	switch ev.Type {
 	case "agent_start":
 		m.thinking = true
-		m.escArm = time.Time{}     // fresh turn drops a stale cancel arm
+		m.turnGen++
 		m.promptStart = time.Now() // one anchor per prompt run: tool rounds re-emit turn_start
 		m.Status = "pi is running…"
 		pcmd = m.petAnchor()
@@ -2184,10 +2162,7 @@ func (m Model) applyEvent(ev pirpc.Event) (tea.Model, tea.Cmd) {
 			m.refreshSubagents(false)
 		}
 	case "agent_settled":
-		m.thinking = false
-		m.escArm = time.Time{} // turn over: cancel arm no longer applies
-		m.unsend = nil         // and nothing is left to take back
-		m.Status = "ready"
+		pcmd = m.settleTurn()
 		m.stampTurnFoot()
 		m.pendSpeed = true
 		m.MCP = getMcpServers()
@@ -2198,16 +2173,14 @@ func (m Model) applyEvent(ev pirpc.Event) (tea.Model, tea.Cmd) {
 		// The turn just spent tokens, so the quota snapshot is the stale one;
 		// RefreshQuota(true) is a no-op inside the 90s TTL (no extra traffic
 		// on a burst of replies) and a single fetch outside it.
-		return m, tea.Batch(m.queryStats(), m.fetchCmdsOnce(), m.fetchStateOnce(), m.wsRefresh(), m.petSettled(), m.RefreshQuota(true))
+		return m, tea.Batch(m.queryStats(), m.fetchCmdsOnce(), m.fetchStateOnce(), m.wsRefresh(), pcmd, m.RefreshQuota(true))
 	case "agent_end":
-		// Per-round boundary, NOT turn end: pi runs agent_start…agent_end
-		// per round and agent_settled once when fully idle (see pi's
-		// _runAgentPrompt: prompt/continue loop, settled in finally).
-		// Keep thinking/Status/pet untouched so the footer keeps showing
-		// "running" + ticking Working/Thinking across thinking↔tool
-		// rounds; agent_settled (+ the IsStreaming reconciler) owns the
-		// terminal reset.
+		// A round may be followed by another. Give agent_settled time to
+		// arrive, then check Pi's state if the event is missing or delayed.
 		m.Refresh()
+		if m.Pi != nil && !m.followRemote && m.thinking {
+			return m, pollTurnEnd(m.turnGen)
+		}
 		return m, nil
 	case "extension_ui_request":
 		return m.handleUIRequest(ev.Raw), nil
@@ -2315,7 +2288,7 @@ func (m Model) applyEvent(ev pirpc.Event) (tea.Model, tea.Cmd) {
 		m.AddBlock(Block{Kind: "notice", Text: "extension error: " + p.Error, Err: true})
 	case "pi_exited":
 		m.thinking = false
-		m.escArm = time.Time{}
+		m.turnGen++
 		m.bashRunning, m.bashCommand = false, ""
 		m.retrying = false
 		m.compacting = false

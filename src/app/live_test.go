@@ -128,7 +128,7 @@ func TestLiveRunningStateRendersComposerSignal(t *testing.T) {
 		if !strings.Contains(out, "Ctrl+D detach") {
 			t.Fatalf("running external composer lost read-only footer: %q", out)
 		}
-		if strings.Contains(out, "↵ send") || strings.Contains(out, "Esc×2 cancel") {
+		if strings.Contains(out, "↵ send") || strings.Contains(out, "Esc cancel") {
 			t.Fatalf("running external composer exposed owned controls: %q", out)
 		}
 	}

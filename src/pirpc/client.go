@@ -520,12 +520,21 @@ func (c *Client) nextID() string {
 
 // Send writes one command and waits for its response.
 func (c *Client) Send(cmd Command, timeout time.Duration) (Response, error) {
+	wait, err := c.startCommand(cmd, timeout)
+	if err != nil {
+		return Response{}, err
+	}
+	return wait()
+}
+
+// startCommand writes the request before handing back its response waiter.
+func (c *Client) startCommand(cmd Command, timeout time.Duration) (func() (Response, error), error) {
 	if cmd.ID == "" {
 		cmd.ID = c.nextID()
 	}
 	raw, err := json.Marshal(cmd)
 	if err != nil {
-		return Response{}, err
+		return nil, err
 	}
 	ch := make(chan Response, 1)
 	// One critical section: register + write stay atomic so concurrent
@@ -538,32 +547,32 @@ func (c *Client) Send(cmd Command, timeout time.Duration) (Response, error) {
 	}
 	c.mu.Unlock()
 	if werr != nil {
-		return Response{}, werr
+		return nil, werr
 	}
 	if timeout <= 0 {
 		timeout = 60 * time.Second
 	}
 	timer := time.NewTimer(timeout)
-	defer timer.Stop()
-	select {
-	case resp := <-ch:
-		if !resp.Success {
-			// Typed where pi's text identifies the cause (IsAgentBusy),
-			// plain text otherwise.
+	return func() (Response, error) {
+		defer timer.Stop()
+		// Prefer an already-buffered reply if the caller deferred waiting.
+		select {
+		case resp := <-ch:
 			return resp, commandError(resp)
+		default:
 		}
-		return resp, nil
-	case <-timer.C:
-		c.mu.Lock()
-		delete(c.pending, cmd.ID)
-		c.mu.Unlock()
-		// Typed: a retry loop must branch on the cause, and pi's own refusal
-		// text can contain the words "timed out" (a commandError embeds it
-		// verbatim), which a string match cannot tell apart.
-		return Response{}, &TimeoutError{Command: cmd.Type, Wait: timeout}
-	case <-c.done:
-		return Response{}, fmt.Errorf("pi process exited")
-	}
+		select {
+		case resp := <-ch:
+			return resp, commandError(resp)
+		case <-timer.C:
+			c.mu.Lock()
+			delete(c.pending, cmd.ID)
+			c.mu.Unlock()
+			return Response{}, &TimeoutError{Command: cmd.Type, Wait: timeout}
+		case <-c.done:
+			return Response{}, fmt.Errorf("pi process exited")
+		}
+	}, nil
 }
 
 // Fire writes a command that expects no response (extension_ui_response).
@@ -632,14 +641,31 @@ func (c *Client) ClearQueue() (clearedSteer, clearedFollow []string, err error) 
 	if err != nil {
 		return nil, nil, err
 	}
+	steer, follow := clearedQueue(resp)
+	return steer, follow, nil
+}
+
+func clearedQueue(resp Response) ([]string, []string) {
 	var data struct {
 		Steering []string `json:"steering"`
 		FollowUp []string `json:"followUp"`
 	}
-	if len(resp.Data) > 0 {
-		_ = json.Unmarshal(resp.Data, &data)
+	_ = json.Unmarshal(resp.Data, &data)
+	return data.Steering, data.FollowUp
+}
+
+// AbortTurn clears queued prompts before aborting, but doesn't wait for the
+// clear_queue reply to send abort. Pi clears its queue synchronously on receipt.
+func (c *Client) AbortTurn() (restored []string, err error) {
+	wait, clearErr := c.startCommand(Command{Type: "clear_queue"}, 15*time.Second)
+	_, err = c.Abort()
+	if clearErr == nil {
+		if resp, clearErr := wait(); clearErr == nil {
+			steer, follow := clearedQueue(resp)
+			restored = append(steer, follow...)
+		}
 	}
-	return data.Steering, data.FollowUp, nil
+	return restored, err
 }
 
 // NewSession lives in commands.go next to the other session-switching

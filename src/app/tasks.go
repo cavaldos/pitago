@@ -45,23 +45,9 @@ func (m Model) hasRunningTool() bool {
 	return false
 }
 
-// hasInProgressTask reports any todo still marked in_progress, even when the
-// tracked runtime marker has not been synced yet. A stale in_progress task
-// is treated as live work for Esc/reconciler purposes.
-func (m Model) hasInProgressTask() bool {
-	for _, t := range m.Todos {
-		if t.Status == TodoInProgress {
-			return true
-		}
-	}
-	return false
-}
-
-// turnBusy reports that the agent (or a tool/task it owns) is still doing
-// work, even when pi's streaming flag or m.thinking has drifted out of sync.
-// Esc uses this so a running turn is cancellable instead of being ignored.
+// Todo status persists across turns; it does not make the agent cancellable.
 func (m Model) turnBusy() bool {
-	return m.thinking || m.taskActive() || m.hasInProgressTask() || m.hasRunningTool() || m.pet.status.Busy()
+	return m.thinking || m.hasRunningTool() || m.pet.status.Busy()
 }
 
 // syncTaskRuntime starts metrics on the most recently updated in_progress

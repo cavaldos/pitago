@@ -92,9 +92,8 @@ func TestCompactionIndicatorWinsOverTheRunningTurnLabel(t *testing.T) {
 	if strings.Contains(top, "Working...") {
 		t.Errorf("the pet's timed label must not hide the compaction wording: %q", top)
 	}
-	// The running-turn hints stay: Esc×2 still aborts the TURN, which is a
-	// real action pitago has.
-	if out := stripANSI(m.renderInput()); !strings.Contains(out, "Esc×2 cancel") {
+	// The running-turn hints stay while the compaction indicator is shown.
+	if out := stripANSI(m.renderInput()); !strings.Contains(out, "Esc cancel") {
 		t.Errorf("running-turn hints must survive a mid-turn compaction: %q", out)
 	}
 	// An idle manual compaction promises nothing pitago cannot do: the idle

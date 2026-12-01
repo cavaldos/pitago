@@ -5,7 +5,6 @@ import (
 	"errors"
 	"strings"
 	"testing"
-	"time"
 
 	tea "pitago/src/tui/ev"
 )
@@ -73,20 +72,13 @@ func TestEscDuringCompactionSendsOnlyAbort(t *testing.T) {
 	}
 }
 
-// pi does not arm a double-press during a compaction: the first Esc IS the
-// action. The turn double-press branch sits below the compaction branch, so a
-// mid-turn compaction must not fall into "press Esc again to cancel…".
-func TestEscDuringCompactionSkipsTheTurnCancelArm(t *testing.T) {
+func TestEscDuringCompactionTakesPrecedenceOverTurnCancel(t *testing.T) {
 	m, log := compactingModel(t, nil)
 	m.thinking = true
-	m.escArm = time.Now() // already armed by an earlier stray Esc
 	um, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEsc})
 	m = um.(Model)
-	if m.Status == "press Esc again to cancel…" || m.Status == "press Esc again to cancel" {
-		t.Errorf("the compaction abort must not use the turn arm: status = %q", m.Status)
-	}
-	if !m.escArm.IsZero() {
-		t.Error("the turn cancel arm must be dropped when the compaction abort runs")
+	if m.Status != "cancelling compaction…" {
+		t.Errorf("Esc should cancel compaction first: status = %q", m.Status)
 	}
 	if cmd == nil {
 		t.Fatal("Esc must still abort")

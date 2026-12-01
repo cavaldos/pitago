@@ -37,13 +37,11 @@ func sentPrompt(t *testing.T, env map[string]string, acked bool) (Model, func() 
 	return m, log
 }
 
-// doubleEsc presses Esc twice and runs the cancel round trip.
-func doubleEsc(t *testing.T, m Model) (Model, escAbortMsg) {
+func cancelWithEsc(t *testing.T, m Model) (Model, escAbortMsg) {
 	t.Helper()
-	um, _ := m.Update(tea.KeyMsg{Type: tea.KeyEsc})
-	um, cmd := um.(Model).Update(tea.KeyMsg{Type: tea.KeyEsc})
+	um, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEsc})
 	if cmd == nil {
-		t.Fatal("second Esc must run the cancel")
+		t.Fatal("Esc must run the cancel")
 	}
 	abort, ok := cmd().(escAbortMsg)
 	if !ok {
@@ -92,7 +90,7 @@ func TestEscBeforeAnswerTakesPromptBack(t *testing.T) {
 	if m.unsend == nil || !m.unsend.started {
 		t.Fatal("an acked prompt must be ready to take back")
 	}
-	m, abort := doubleEsc(t, m)
+	m, abort := cancelWithEsc(t, m)
 	if abort.unsent == nil {
 		t.Fatalf("pi took the prompt back, the cancel must report it (err %v)", abort.unsendErr)
 	}
@@ -117,7 +115,7 @@ func TestEscBeforeAnswerTakesPromptBack(t *testing.T) {
 func TestTakeBackKeepsQueuedAndTypedText(t *testing.T) {
 	m, _ := sentPrompt(t, map[string]string{"FAKE_PI_UNSEND": "1", "FAKE_PI_QUEUE": "queued follow-up"}, true)
 	m.ta.SetValue("typed later")
-	m, abort := doubleEsc(t, m)
+	m, abort := cancelWithEsc(t, m)
 	if abort.unsent == nil {
 		t.Fatal("prompt must be taken back")
 	}
@@ -138,7 +136,7 @@ func TestEscAfterAnswerKeepsPrompt(t *testing.T) {
 			m, log := sentPrompt(t, map[string]string{"FAKE_PI_UNSEND": "1"}, true)
 			m.AddBlock(b)
 			before := len(m.blocks)
-			m, abort := doubleEsc(t, m)
+			m, abort := cancelWithEsc(t, m)
 			if abort.unsent != nil {
 				t.Fatal("an answered prompt must not be taken back")
 			}
@@ -157,7 +155,7 @@ func TestEscAfterAnswerKeepsPrompt(t *testing.T) {
 func TestEmptyAssistantBlockIsNotAnAnswer(t *testing.T) {
 	m, _ := sentPrompt(t, map[string]string{"FAKE_PI_UNSEND": "1"}, true)
 	m.AddBlock(Block{Kind: "assistant"})
-	m, abort := doubleEsc(t, m)
+	m, abort := cancelWithEsc(t, m)
 	if abort.unsent == nil {
 		t.Fatal("an empty reply block must not block the take-back")
 	}
@@ -170,7 +168,7 @@ func TestEmptyAssistantBlockIsNotAnAnswer(t *testing.T) {
 // be lost, so a take-back could hide a turn that still runs.
 func TestEscBeforeAckIsPlainCancel(t *testing.T) {
 	m, log := sentPrompt(t, map[string]string{"FAKE_PI_UNSEND": "1"}, false)
-	_, abort := doubleEsc(t, m)
+	_, abort := cancelWithEsc(t, m)
 	if abort.unsent != nil {
 		t.Fatal("an unacked prompt must not be taken back")
 	}
@@ -183,7 +181,7 @@ func TestEscBeforeAckIsPlainCancel(t *testing.T) {
 // then stays a plain abort, silently.
 func TestPiKeepingThePromptIsPlainCancel(t *testing.T) {
 	m, _ := sentPrompt(t, map[string]string{"FAKE_PI_UNSEND": "keep"}, true)
-	m, abort := doubleEsc(t, m)
+	m, abort := cancelWithEsc(t, m)
 	if abort.unsent != nil || abort.unsendErr != nil {
 		t.Fatalf("kept prompt: unsent=%v err=%v, want a plain cancel", abort.unsent, abort.unsendErr)
 	}
@@ -196,7 +194,7 @@ func TestPiKeepingThePromptIsPlainCancel(t *testing.T) {
 // prompt: pi would start a model turn with it.
 func TestUnsendUnavailableSendsNoPrompt(t *testing.T) {
 	m, log := sentPrompt(t, nil, true)
-	_, abort := doubleEsc(t, m)
+	_, abort := cancelWithEsc(t, m)
 	if abort.unsent != nil || abort.unsendErr != nil {
 		t.Fatalf("no extension: unsent=%v err=%v, want a plain cancel", abort.unsent, abort.unsendErr)
 	}
@@ -245,7 +243,7 @@ func TestTakeBackRestoresImageChips(t *testing.T) {
 	um, _ := m.Update(cmd())
 	m = um.(Model)
 	m.AddBlock(Block{Kind: "user", Text: "look"})
-	m, abort := doubleEsc(t, m)
+	m, abort := cancelWithEsc(t, m)
 	if abort.unsent == nil {
 		t.Fatal("prompt must be taken back")
 	}
