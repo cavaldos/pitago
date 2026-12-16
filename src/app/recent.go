@@ -186,7 +186,7 @@ func (m Model) recentAt(x, y int) (int, bool) {
 	if !m.SideVisible(SideRecent) {
 		return 0, false
 	}
-	if x < m.mainW() || x > m.winW {
+	if !m.overSide(x) {
 		return 0, false
 	}
 	// Anchor on the rendered header instead of summed section budgets: those
@@ -244,7 +244,7 @@ func (m Model) pluginToggleAt(x, y int) bool {
 	if !m.SideVisible(SidePlugins) {
 		return false
 	}
-	if x < m.mainW() || x > m.winW {
+	if !m.overSide(x) {
 		return false
 	}
 	return y-1+m.sideVp.YOffset == m.pluginHeaderRow()

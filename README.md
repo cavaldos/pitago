@@ -131,6 +131,8 @@ RPC; extension/prompt/skill commands come from pi's `get_commands` and run serve
 
 ### Mouse interaction
 
+To move the sidebar, open `/pitago-setting` → **Sidebar** → **Sidebar position**. The default is **right**.
+
 Click the menu bar, sidebar rows, or prompt (to place the cursor). Right-click for contextual actions, drag the sidebar divider to resize it, or double-click the divider to reset it. In native pickers, click a row to choose it or click outside to dismiss. Use `Alt+M` to toggle mouse capture and `F10` to open the menu with the keyboard. See the [tview migration notes](docs/tview-migration.md) for current coverage.
 
 ### Shell mode

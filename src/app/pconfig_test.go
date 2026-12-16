@@ -198,8 +198,8 @@ func TestPconfigSideTableAligned(t *testing.T) {
 			t.Fatalf("desc column drifts: col %d, want %d\n%s", col, dash, ln)
 		}
 	}
-	if n != len(sideOrder) {
-		t.Fatalf("want %d sidebar rows, got %d", len(sideOrder), n)
+	if n != len(sideOrder)+1 {
+		t.Fatalf("want %d sidebar rows, got %d", len(sideOrder)+1, n)
 	}
 }
 

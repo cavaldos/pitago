@@ -12,6 +12,7 @@ type WorkspaceView struct {
 	Header                  string
 	HideHeader              bool // bottom-docked session tree is transcript-only
 	Chat                    TranscriptView
+	SidebarLeft             bool
 	Sidebar                 []string
 	Editor                  EditorView
 	Above, Below            []PanelView // live widgets and inline popups

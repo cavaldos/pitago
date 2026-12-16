@@ -178,7 +178,7 @@ func (m Model) renderShellWidget(rows []shellActivityRow) string {
 }
 
 func (m Model) shellWidgetAt(x, y int) (shellActivityRow, bool) {
-	if !m.ready || !m.Mouse || len(m.Dialogs) != 0 || x < 0 || x >= min(m.winW, m.mainW()) || y < 1 {
+	if !m.ready || !m.Mouse || len(m.Dialogs) != 0 || !m.overMain(x) || y < 1 {
 		return shellActivityRow{}, false
 	}
 	if len(m.agentShells) == 0 && !m.bashRunning && m.shell == nil {

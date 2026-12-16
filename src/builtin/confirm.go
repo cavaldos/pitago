@@ -171,6 +171,17 @@ func confirmPconfig(m *app.Model, d *app.Dialog, ri int) (tea.Model, tea.Cmd) {
 		}
 		m.Refresh()
 		return m, sideCmd
+	case p == "sidebar-position":
+		if err := m.ToggleSidePosition(); err != nil {
+			m.NotifyErr("Could not save sidebar position: " + err.Error())
+			return m, nil
+		}
+		cur := d.Cursor
+		m.LoadPsecRows(d)
+		if cur < len(d.FIdx) {
+			d.Cursor = cur
+		}
+		return m, nil
 	case p == "taskwidget":
 		m.SetTaskWidget(!m.TaskWidgetVisible())
 		cur := d.Cursor

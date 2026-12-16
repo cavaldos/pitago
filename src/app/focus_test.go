@@ -221,3 +221,18 @@ func TestFocusMouseClickTreeAndDragSelect(t *testing.T) {
 		t.Fatalf("drag from line 3 to 5 selected %+v", r)
 	}
 }
+
+func TestFocusWithLeftSidebar(t *testing.T) {
+	m := focusModel(t)
+	m.sidePosition = "left"
+	m.OpenFocus("")
+	m = focusKeys(m, kEnter, runes("j"), kEnter)
+	if fs := focusOf(m); fs.file == nil || fs.file.Path != "pkg/util.go" {
+		t.Fatal("keyboard should still open files in the explorer")
+	}
+	x, y := screenPos(t, m, "demo.go")
+	m = focusMouse(m, tea.MouseMsg{X: x + 1, Y: y, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	if fs := focusOf(m); fs.file == nil || fs.file.Path != "demo.go" {
+		t.Fatal("mouse should still open files in the explorer")
+	}
+}
