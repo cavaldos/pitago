@@ -6,11 +6,54 @@ import (
 	tea "pitago/src/tui/ev"
 )
 
-// onSideDivider reports whether screen x,y is on the sidebar's left border,
-// the column the user grabs to resize it. Row 0 is the header line, which
-// spans the whole width, so the divider starts at row 1.
+func (m Model) SidePosition() string {
+	if m.sidePosition == "left" {
+		return "left"
+	}
+	return "right"
+}
+
+func (m *Model) ToggleSidePosition() error {
+	position := "left"
+	if m.SidePosition() == "left" {
+		position = "right"
+	}
+	p := LoadPrefs(m.prefsPath)
+	p.SidePosition = position
+	if err := SavePrefs(m.prefsPath, p); err != nil {
+		return err
+	}
+	m.sidePosition = position
+	m.sideDrag = false
+	m.sideDividerPress = time.Time{}
+	m.hoverOn, m.hoverLevel, m.hoverBlock = false, "", 0
+	return nil
+}
+
+func (m Model) mainX() int {
+	if m.showSide() && m.SidePosition() == "left" {
+		return m.sideW()
+	}
+	return 0
+}
+
+func (m Model) sideX() int {
+	if m.SidePosition() == "left" {
+		return 0
+	}
+	return m.mainW()
+}
+
+func (m Model) dividerX() int {
+	if x := m.mainX(); x > 0 {
+		return x - 1
+	}
+	return m.sideX()
+}
+
+// onSideDivider reports whether x,y is on the sidebar border next to chat.
 func (m Model) onSideDivider(x, y int) bool {
-	return m.Mouse && m.showSide() && len(m.Dialogs) == 0 && x == m.mainW() && y >= 1
+	return m.Mouse && m.showSide() && len(m.Dialogs) == 0 && x == m.dividerX() && y >= 1
 }
 
 // updateSideDrag runs the sidebar resize gesture. It returns handled=true
@@ -30,12 +73,16 @@ func (m Model) updateSideDrag(msg tea.MouseMsg) (Model, bool) {
 		}
 		return m, false
 	}
+	width := m.winW - msg.X
+	if m.SidePosition() == "left" {
+		width = msg.X + 1
+	}
 	switch msg.Action {
 	case tea.MouseActionMotion:
-		m.setSideWidth(m.winW-msg.X, false)
+		m.setSideWidth(width, false)
 	case tea.MouseActionRelease:
 		m.sideDrag = false
-		m.setSideWidth(m.winW-msg.X, true)
+		m.setSideWidth(width, true)
 	default:
 		// A wheel or another button does not end the gesture.
 	}
@@ -80,13 +127,13 @@ func (m *Model) relayoutWidths() {
 	m.Refresh()
 }
 
-// Dividers implements ev.DividerProvider: the sidebar's left border, so the
+// Dividers implements ev.DividerProvider: the border next to chat, so the
 // tview runtime can highlight it under the pointer and while dragging.
 func (m Model) Dividers() []tea.Divider {
 	if !m.Mouse || !m.showSide() || len(m.Dialogs) > 0 || m.winH <= 1 {
 		return nil
 	}
-	return []tea.Divider{{ID: "sidebar", X: m.mainW(), Y: 1, H: m.winH - 1}}
+	return []tea.Divider{{ID: "sidebar", X: m.dividerX(), Y: 1, H: m.winH - 1}}
 }
 
 // Tooltip implements ev.TooltipProvider (tview runtime): hints for the
@@ -98,11 +145,11 @@ func (m Model) Tooltip(x, y int) (string, tea.Rect, string) {
 	if m.onSideDivider(x, y) {
 		return "divider", tea.Rect{X: x, Y: y, W: 1, H: 1}, "Drag to resize the sidebar · double-click to reset"
 	}
-	if NativeMenus && y == 0 && x < m.mainW() {
-		return "header", tea.Rect{X: 0, Y: 0, W: m.mainW(), H: 1}, "Click for session info · right-click for more"
+	if NativeMenus && y == 0 && m.overMain(x) {
+		return "header", tea.Rect{X: m.mainX(), Y: 0, W: m.mainW(), H: 1}, "Click for session info · right-click for more"
 	}
 	if m.inputAt(x, y) && y == m.inputFooterY() {
-		return "stats", tea.Rect{X: 0, Y: y, W: m.mainW(), H: 1}, m.statsTooltip()
+		return "stats", tea.Rect{X: m.mainX(), Y: y, W: m.mainW(), H: 1}, m.statsTooltip()
 	}
 	return "", tea.Rect{}, ""
 }
@@ -133,8 +180,8 @@ func (m *Model) barClick(msg tea.MouseMsg) (tea.Cmd, bool) {
 		return nil, false
 	}
 	switch {
-	case msg.Y == 0 && msg.X < m.mainW():
-		if key := m.headerFlagChipAt(msg.X); key != "" {
+	case msg.Y == 0 && m.overMain(msg.X):
+		if key := m.headerFlagChipAt(msg.X - m.mainX()); key != "" {
 			if key == "restart" {
 				return m.RespawnPi(), true
 			}

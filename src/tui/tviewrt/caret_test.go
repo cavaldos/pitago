@@ -1,6 +1,7 @@
 package tviewrt
 
 import (
+	"io"
 	"testing"
 
 	"github.com/gdamore/tcell/v2"
@@ -90,6 +91,39 @@ func TestEditorDoubleBorderKeepsTitle(t *testing.T) {
 		got, _, _, _ := scr.GetContent(tc.x, tc.y)
 		if got != tc.want {
 			t.Errorf("cell (%d,%d) = %q, want %q", tc.x, tc.y, got, tc.want)
+		}
+	}
+}
+
+func TestWorkspaceSidebarPosition(t *testing.T) {
+	scr := tcell.NewSimulationScreen("UTF-8")
+	if err := scr.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer scr.Fini()
+	scr.SetSize(100, 10)
+
+	p := newWorkspace(io.Discard)
+	v := ev.WorkspaceView{
+		MainWidth: 70, SidebarWidth: 30, Header: "Header", Sidebar: []string{"Sidebar"},
+		Chat:   ev.TranscriptView{Height: 6},
+		Toasts: []ev.ToastView{{Text: "Toast", Remaining: 1}},
+	}
+	for _, left := range []bool{false, true} {
+		v.SidebarLeft = left
+		p.draw(scr, 0, 0, 100, 10, v, widgets.DefaultMenuBarStyles(), ev.NativePalette{})
+		headerX, sideX := 0, 70
+		if left {
+			headerX, sideX = 30, 0
+		}
+		if x, _, _, _ := p.header.GetRect(); x != headerX {
+			t.Fatalf("sidebarLeft=%t: header at %d, want %d", left, x, headerX)
+		}
+		if x, _, _, _ := p.sidebar.GetRect(); x != sideX {
+			t.Fatalf("sidebarLeft=%t: sidebar at %d, want %d", left, x, sideX)
+		}
+		if x, _, w, _ := p.toasts.GetRect(); x+w != headerX+v.MainWidth {
+			t.Fatalf("sidebarLeft=%t: toast is outside the main column", left)
 		}
 	}
 }

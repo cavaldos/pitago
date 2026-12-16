@@ -32,6 +32,7 @@ func (m Model) NativeWorkspace() ev.WorkspaceView {
 		Chat: m.transcriptView(layout.chat), Above: layout.above, Below: layout.below}
 	if m.showSide() {
 		v.SidebarWidth = m.sideW()
+		v.SidebarLeft = m.SidePosition() == "left"
 		v.Sidebar = m.sideVp.VisibleLines()
 		if m.hoverOn {
 			v.Sidebar = strings.Split(m.applyHover(strings.Join(v.Sidebar, "\n")), "\n")

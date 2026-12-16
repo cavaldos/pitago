@@ -1214,7 +1214,7 @@ func (m Model) sideFoldAt(x, y int) string {
 	if !m.ready || !m.Mouse || !m.showSide() || len(m.Dialogs) > 0 {
 		return ""
 	}
-	if x < m.mainW() || x > m.winW {
+	if !m.overSide(x) {
 		return ""
 	}
 	row := y - 1 + m.sideVp.YOffset
@@ -1582,7 +1582,7 @@ func (m Model) subagentsMoreAt(x, y int) bool {
 	if !m.SideVisible(SideSubagents) || len(m.Subagents) <= subagentsShowMax {
 		return false // nothing truncated, so the line is not rendered
 	}
-	if x < m.mainW() || x > m.winW {
+	if !m.overSide(x) {
 		return false
 	}
 	want := fmt.Sprintf("+%d more", len(m.Subagents)-subagentsShowMax)
@@ -1645,7 +1645,7 @@ func (m Model) subagentRowAt(x, y int) string {
 	if !m.SideVisible(SideSubagents) || len(m.Subagents) == 0 {
 		return ""
 	}
-	if x < m.mainW() || x > m.winW {
+	if !m.overSide(x) {
 		return ""
 	}
 	rows := m.Subagents

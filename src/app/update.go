@@ -1504,8 +1504,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(m.RespawnPi(), pluginTickCmd())
 
 	case tea.MouseMsg:
-		// Sidebar divider drag (ttt-style resize): press on the sidebar's
-		// left border, drag, release. Checked first so the press never
+		// Sidebar divider drag: press on the border next to chat, drag, release. Checked first so the press never
 		// starts a chat selection or a sidebar click.
 		if m2, handled := m.updateSideDrag(msg); handled {
 			return m2, nil
@@ -1529,12 +1528,13 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.JumpToLatest()
 			return m, nil
 		}
+		mainX := msg.X - m.mainX()
 		if m.Mouse && m.ready && !m.followRemote && !m.sel.Active &&
 			msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft &&
-			msg.X >= 2 && msg.X < min(m.winW, m.mainW())-2 {
+			mainX >= 2 && mainX < min(m.winW, m.mainW())-2 {
 			top, _ := m.inputRows()
 			if row := msg.Y - top - 1; row >= 0 && row < m.ta.Height() {
-				cmd := m.ta.SetCursorAt(msg.X-2, row)
+				cmd := m.ta.SetCursorAt(mainX-2, row)
 				return m, cmd
 			}
 		}
@@ -1667,22 +1667,24 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// broken on some terminals (macOS Option), so Ctrl is the
 		// reliable default. Plain ↑↓ stays on chat scroll.
 		if m.showSide() {
+			key, scroll := sideScrollKey(msg.Type)
 			if msg.Alt {
 				switch msg.Type {
 				case tea.KeyUp, tea.KeyDown, tea.KeyPgUp, tea.KeyPgDown, tea.KeyHome, tea.KeyEnd:
-					km := msg
-					km.Alt = false // viewport KeyMap matches "up", not "alt+up"
-					var c tea.Cmd
-					m.sideVp, c = vpUpdate(m.sideVp, km)
-					return m, c
+					scroll = true
 				}
 			}
-			if plain, ok := sideScrollKey(msg.Type); ok {
-				km := msg
-				km.Type = plain // viewport KeyMap matches plain keys
-				var c tea.Cmd
-				m.sideVp, c = vpUpdate(m.sideVp, km)
-				return m, c
+			if scroll {
+				switch key {
+				case tea.KeyHome:
+					m.sideVp.GotoTop()
+				case tea.KeyEnd:
+					m.sideVp.GotoBottom()
+				default:
+					msg.Type, msg.Alt = key, false
+					m.sideVp, _ = vpUpdate(m.sideVp, msg)
+				}
+				return m, nil
 			}
 		}
 		if m.atOpen && m.handleAtKey(msg) {

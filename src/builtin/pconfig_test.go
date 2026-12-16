@@ -139,8 +139,8 @@ func TestConfirmPconfigSideToggle(t *testing.T) {
 	// one row per sidebar section in app.sideOrder: pet, session, model, stats,
 	// cost, quota, recent, commands, plugins, mcp, lsp, todos, tools, skills,
 	// subagents, workspace
-	if len(d.Options) != 16 {
-		t.Fatalf("sidebar section should list 16 rows, got %d", len(d.Options))
+	if len(d.Options) != 17 {
+		t.Fatalf("sidebar section should list 17 rows, got %d", len(d.Options))
 	}
 	// MCP starts hidden
 	mi := -1
@@ -216,5 +216,28 @@ func TestConfirmPconfigTasksCycle(t *testing.T) {
 	}
 	if !strings.Contains(m2.Dialogs[0].Descs[ri], "session-global") {
 		t.Fatalf("row should refresh to session-global, got %q", m2.Dialogs[0].Descs[ri])
+	}
+}
+
+func TestConfirmPconfigSidebarPosition(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	m := hubModel()
+	m.Configure(pirpc.Options{}, "")
+	d := m.Dialogs[0]
+	selectPsec(m, d, app.PsecSide)
+	if d.Options[0] != "Sidebar position" || m.SidePosition() != "right" {
+		t.Fatal("expected a position control defaulting to right")
+	}
+	path := m.PrefsPath()
+	for _, position := range []string{"left", "right"} {
+		if _, cmd := confirmPconfig(m, d, d.FIdx[d.Cursor]); cmd != nil {
+			t.Fatal("sidebar position should apply immediately")
+		}
+		restarted := app.New(nil, "")
+		restarted.Configure(pirpc.Options{}, "")
+		if m.SidePosition() != position || restarted.SidePosition() != position ||
+			app.LoadPrefs(path).SidePosition != position || !strings.HasPrefix(d.Descs[0], position+" ·") {
+			t.Fatalf("sidebar position did not apply, persist, and refresh to %s", position)
+		}
 	}
 }

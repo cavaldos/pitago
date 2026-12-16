@@ -44,7 +44,7 @@ func (m Model) mousePoint(x, y int) Point {
 	if w < 1 {
 		w = 1
 	}
-	col := x
+	col := x - m.mainX()
 	if col < 0 {
 		col = 0
 	}

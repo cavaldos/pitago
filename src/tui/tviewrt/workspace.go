@@ -70,10 +70,16 @@ func (p *workspace) drawMain(scr tcell.Screen, x, y, w, h int, v ev.WorkspaceVie
 	if mainW <= 0 {
 		return
 	}
-	p.split.AddItem(p.main, mainW, 0, false)
-	if sw := min(w-mainW, v.SidebarWidth); sw > 0 {
+	sw := min(w-mainW, v.SidebarWidth)
+	if sw > 0 {
 		p.sidebar.rows, p.sidebar.style = v.Sidebar, st.Normal
 		p.sidebar.SetBackgroundColor(bg).SetBorderColor(border)
+	}
+	if sw > 0 && v.SidebarLeft {
+		p.split.AddItem(p.sidebar, sw, 0, false)
+	}
+	p.split.AddItem(p.main, mainW, 0, false)
+	if sw > 0 && !v.SidebarLeft {
 		p.split.AddItem(p.sidebar, sw, 0, false)
 	}
 	headerH := 0
@@ -116,6 +122,9 @@ func (p *workspace) drawMain(scr tcell.Screen, x, y, w, h int, v ev.WorkspaceVie
 	p.addPanels(v.Below, &used, belowH, st.Normal, bg)
 	p.split.SetRect(x, y, w, h)
 	p.split.Draw(scr)
+	if v.SidebarLeft {
+		x += sw
+	}
 	p.drawToasts(scr, x, y+headerH, mainW, chatH, v.Toasts, st, palette)
 }
 

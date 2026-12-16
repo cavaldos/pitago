@@ -128,5 +128,6 @@ func (m *Model) jumpLatestAt(msg tea.MouseMsg) bool {
 	if msg.Y != chip.row+1 {
 		return false
 	}
-	return msg.X >= chip.start && msg.X < chip.start+lipgloss.Width(chip.text)
+	x := msg.X - m.mainX()
+	return x >= chip.start && x < chip.start+lipgloss.Width(chip.text)
 }

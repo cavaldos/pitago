@@ -128,3 +128,44 @@ func TestSideDividerDoubleClickResets(t *testing.T) {
 		t.Fatal("divider tooltip")
 	}
 }
+
+func TestLeftSidebarInputAndResize(t *testing.T) {
+	m := dragModel(t)
+	if err := m.ToggleSidePosition(); err != nil {
+		t.Fatal(err)
+	}
+	view := m.NativeWorkspace()
+	div := defaultSideW - 1
+	if !view.SidebarLeft || m.Dividers()[0].X != div || !m.overSide(div) || m.overSide(div+1) {
+		t.Fatal("left sidebar geometry does not match its workspace")
+	}
+	m = mouse(m, div, 5, tea.MouseActionPress, tea.MouseButtonLeft)
+	m = mouse(m, 49, 6, tea.MouseActionMotion, tea.MouseButtonLeft)
+	if m.sideW() != 50 || m.vp.Width != 70 {
+		t.Fatalf("mid-drag sidebar=%d chat=%d", m.sideW(), m.vp.Width)
+	}
+	m = mouse(m, 53, 6, tea.MouseActionRelease, tea.MouseButtonNone)
+	p := LoadPrefs(m.prefsPath)
+	if m.sideDrag || p.SideWidth != 54 || p.SidePosition != "left" {
+		t.Fatalf("resize lost position or width: %+v", p)
+	}
+
+	inputY, _ := m.inputRows()
+	if m.inputAt(2, inputY) || !m.inputAt(m.mainX()+2, inputY) {
+		t.Fatal("input hit area did not move with chat")
+	}
+	if point := m.mousePoint(m.mainX()+8, 1); point.Col != 8 {
+		t.Fatalf("chat selection column = %d, want 8", point.Col)
+	}
+
+	m.sideVp.SetContent(strings.Repeat("sidebar\n", 100))
+	m.sideVp.GotoTop()
+	m = mouse(m, 2, 5, tea.MouseActionPress, tea.MouseButtonWheelDown)
+	if m.sideVp.YOffset == 0 {
+		t.Fatal("wheel did not scroll the left sidebar")
+	}
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyCtrlHome})
+	if next.(Model).sideVp.YOffset != 0 {
+		t.Fatal("keyboard did not scroll the left sidebar")
+	}
+}

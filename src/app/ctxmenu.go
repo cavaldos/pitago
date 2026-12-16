@@ -36,7 +36,7 @@ func (m Model) blockMenu(idx int) []tea.MenuItem {
 // frame, in the main column, and inside the editor's own rows (not a task
 // widget or plugin panel stacked between chat and input).
 func (m Model) inputAt(x, y int) bool {
-	if x < 0 || x >= min(m.winW, m.mainW()) {
+	if !m.overMain(x) {
 		return false
 	}
 	top, bottom := m.inputRows()

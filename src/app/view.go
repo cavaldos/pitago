@@ -22,7 +22,7 @@ func (m Model) showSide() bool { return !m.hideSide && m.winW >= 80 }
 func (m Model) mainW() int {
 	w := m.winW - 2 // single column margin
 	if m.showSide() {
-		w = m.winW - m.sideW() // chat + sidebar, flush against the right edge
+		w = m.winW - m.sideW() // chat + sidebar
 	}
 	if w < 30 {
 		w = 30
@@ -1528,7 +1528,7 @@ func (m Model) thinkLevelAt(x, y int) (string, bool) {
 		len(m.thinkLevels) == 0 {
 		return "", false
 	}
-	if x < m.mainW() || x > m.winW {
+	if !m.overSide(x) {
 		return "", false
 	}
 	head := -1
@@ -1546,7 +1546,7 @@ func (m Model) thinkLevelAt(x, y int) (string, bool) {
 	if ri < 0 || ri >= len(rows) {
 		return "", false
 	}
-	cx := x - m.mainW() - 2 // box border + padding
+	cx := x - m.sideX() - 2 // box border + padding
 	pos := 0
 	for _, l := range rows[ri] {
 		cw := lipgloss.Width(l)
@@ -1936,10 +1936,17 @@ func (m Model) sideContentH() int {
 	return h
 }
 
-// overSide reports whether screen x is over the sidebar column. The box is
-// butted straight against the chat column, so its left border is mainW.
 func (m Model) overSide(x int) bool {
-	return m.showSide() && x >= m.mainW() && x <= m.winW
+	if !m.showSide() {
+		return false
+	}
+	start := m.sideX()
+	return x >= start && x < start+m.sideW()
+}
+
+func (m Model) overMain(x int) bool {
+	start := m.mainX()
+	return x >= start && x < min(m.winW, start+m.mainW())
 }
 
 // statsLine mirrors opencode's status footer: model · ctx% · cost, no sidebar.
@@ -3912,12 +3919,15 @@ func (m Model) view() string {
 		}
 		body = lipgloss.JoinVertical(lipgloss.Left, bodyParts...)
 	}
-	left := lipgloss.JoinVertical(lipgloss.Left, m.renderHeader(), body)
-	left = m.overlayToasts(left) // float above chat: never shifts the frame
+	main := lipgloss.JoinVertical(lipgloss.Left, m.renderHeader(), body)
+	main = m.overlayToasts(main) // float above chat: never shifts the frame
 	if m.showSide() {
-		return lipgloss.JoinHorizontal(lipgloss.Top, left, m.renderSidebar())
+		if m.SidePosition() == "left" {
+			return lipgloss.JoinHorizontal(lipgloss.Top, m.renderSidebar(), main)
+		}
+		return lipgloss.JoinHorizontal(lipgloss.Top, main, m.renderSidebar())
 	}
-	return left
+	return main
 }
 
 // inputOpen reports a free-text extension prompt on top (floated above
